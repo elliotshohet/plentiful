@@ -6,42 +6,40 @@ import { ArrowLeft, ShieldCheck } from "lucide-react";
 import { Wordmark } from "@/components/ui/wordmark";
 import { Button } from "@/components/ui/button";
 import { AccountPanel } from "@/components/marketplace/account-panel";
-import { Receipt } from "@/components/marketplace/purchase-flow";
+import { Receipt, PurchaseFlow } from "@/components/marketplace/purchase-flow";
 import {
   accountBalance,
-  readAccounts,
   mockSessionKey,
-  type MockAccount,
+  type Bill,
   type Purchase,
-} from "@/lib/mock-accounts";
+} from "@/lib/contracts";
+import { useAccount } from "@/lib/use-account";
 
 export default function AccountPage() {
-  const [account, setAccount] = useState<MockAccount | null>(null);
-  const [ready, setReady] = useState(false);
-  const [error, setError] = useState("");
+  const { account, ready, error, changeAccount, refresh } = useAccount();
   const [receipt, setReceipt] = useState<Purchase | null>(null);
+  const [activeBill, setActiveBill] = useState<Bill | null>(null);
   useEffect(() => {
-    function sync() {
-      try {
-        const id = localStorage.getItem(mockSessionKey);
-        setAccount(readAccounts().find((a) => a.id === id) ?? null);
-        setError("");
-      } catch {
-        setError(
-          "Your demo account could not be loaded. Check browser storage access and reload.",
+    if (!account) return;
+    try {
+      const pending = JSON.parse(
+        sessionStorage.getItem("plentiful-pending") ?? "null",
+      );
+      if (pending?.customerId === account.id && pending?.existingBill) {
+        const bill = account.pendingBills.find(
+          (b) => b.id === pending.existingBill.id,
         );
+        const paid = account.purchases.find(
+          (p) => p.billId === pending.existingBill.id,
+        );
+        if (paid) {
+          setReceipt(paid);
+          sessionStorage.removeItem("plentiful-pending");
+        } else if (bill) setActiveBill(bill);
       }
-      setReady(true);
-    }
-    sync();
-    window.addEventListener("storage", sync);
-    return () => window.removeEventListener("storage", sync);
-  }, []);
-  function changeAccount(next: MockAccount | null) {
-    if (next) localStorage.setItem(mockSessionKey, next.id);
-    else localStorage.removeItem(mockSessionKey);
-    setAccount(next);
-  }
+    } catch {}
+  }, [account?.id]);
+
   return (
     <div className="min-h-screen bg-canvas">
       <header className="market-header">
@@ -81,7 +79,10 @@ export default function AccountPage() {
         {!ready ? (
           <p role="status">Loading your account…</p>
         ) : error ? (
-          <p role="alert">{error}</p>
+          <p role="alert">
+            {error}
+            <Button onClick={() => void refresh()}>Retry</Button>
+          </p>
         ) : (
           <AccountPanel
             key={account?.id ?? "guest"}
@@ -90,6 +91,7 @@ export default function AccountPage() {
             onChange={changeAccount}
             onClose={() => {}}
             onReceipt={setReceipt}
+            onBill={setActiveBill}
           />
         )}
         <p className="mt-5 flex items-center gap-2 text-sm text-muted">
@@ -97,6 +99,33 @@ export default function AccountPage() {
           Demo account · All payments and saved cards are simulated.
         </p>
       </main>
+      {activeBill && account && (
+        <PurchaseFlow
+          key={activeBill.id}
+          existingBill={activeBill}
+          merchant={{
+            id: activeBill.merchantId,
+            name: activeBill.merchant,
+            category: "Existing bill",
+            items: [
+              {
+                name: activeBill.item,
+                cents: activeBill.total / activeBill.quantity,
+              },
+            ],
+          }}
+          account={account}
+          onAccount={(next) => {
+            if (localStorage.getItem(mockSessionKey) === next.id)
+              changeAccount(next);
+          }}
+          onClose={() => setActiveBill(null)}
+          onComplete={(p) => {
+            setActiveBill(null);
+            setReceipt(p);
+          }}
+        />
+      )}
       {receipt && (
         <Receipt purchase={receipt} onClose={() => setReceipt(null)} />
       )}

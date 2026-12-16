@@ -15,7 +15,6 @@ import {
   Dumbbell,
   Palette,
   Check,
-  X,
   ShoppingBag,
 } from "lucide-react";
 import { Wordmark } from "@/components/ui/wordmark";
@@ -25,13 +24,8 @@ import { Card } from "@/components/ui/card";
 import { mockMerchants } from "@/lib/mock-catalog";
 import { AccountPanel } from "@/components/marketplace/account-panel";
 import { PurchaseFlow, Receipt } from "@/components/marketplace/purchase-flow";
-import {
-  accountBalance,
-  readAccounts,
-  mockSessionKey,
-  type MockAccount,
-  type Purchase,
-} from "@/lib/mock-accounts";
+import { accountBalance, mockSessionKey, type Purchase } from "@/lib/contracts";
+import { useAccount } from "@/lib/use-account";
 
 const dollars = (value: number) =>
   (value / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
@@ -63,28 +57,22 @@ export default function Marketplace() {
   const [category, setCategory] = useState("All places");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Merchant | null>(null);
-  const [account, setAccount] = useState<MockAccount | null>(null);
+  const { account, error: accountError, refresh, changeAccount } = useAccount();
   const [accountOpen, setAccountOpen] = useState(false);
   const [receipt, setReceipt] = useState<Purchase | null>(null);
   const balance = account ? accountBalance(account) : 4200;
   useEffect(() => {
-    function sync() {
-      try {
-        const id = localStorage.getItem(mockSessionKey);
-        setAccount(readAccounts().find((a) => a.id === id) ?? null);
-      } catch {
-        setAccount(null);
-      }
-    }
-    sync();
-    window.addEventListener("storage", sync);
-    return () => window.removeEventListener("storage", sync);
-  }, []);
-  function changeAccount(next: MockAccount | null) {
-    if (next) localStorage.setItem(mockSessionKey, next.id);
-    else localStorage.removeItem(mockSessionKey);
-    setAccount(next);
-  }
+    if (!account) return;
+    try {
+      const pending = JSON.parse(
+        sessionStorage.getItem("plentiful-pending") ?? "null",
+      );
+      if (pending?.customerId === account.id)
+        setSelected(
+          mockMerchants.find((m) => m.id === pending.merchantId) ?? null,
+        );
+    } catch {}
+  }, [account?.id]);
   const merchants = mockMerchants.filter(
     (m) =>
       (category === "All places" || category === m.category) &&
@@ -106,6 +94,7 @@ export default function Marketplace() {
         <nav className="market-nav">
           <a href="#places">Explore</a>
           <a href="#how-it-works">How it works</a>
+          <a href="/merchant">Merchant view</a>
         </nav>
         <div className="flex items-center gap-2">
           <Button
@@ -123,6 +112,12 @@ export default function Marketplace() {
         </div>
       </header>
       <main className="market-main">
+        {accountError && (
+          <p role="alert" className="my-4 text-danger">
+            {accountError}
+            <Button onClick={() => void refresh()}>Retry account load</Button>
+          </p>
+        )}
         <section className="market-hero">
           <div className="hero-copy">
             <span className="neighborhood-label">
@@ -346,13 +341,18 @@ export default function Marketplace() {
       )}
       {!accountOpen && selected && account && (
         <PurchaseFlow
+          key={account.id + "-" + selected.id}
           merchant={selected}
           account={account}
-          onAccount={changeAccount}
+          onAccount={(next) => {
+            if (localStorage.getItem(mockSessionKey) === next.id)
+              changeAccount(next);
+          }}
           onClose={() => setSelected(null)}
           onComplete={(p) => {
             setSelected(null);
-            setReceipt(p);
+            if (localStorage.getItem(mockSessionKey) === account.id)
+              setReceipt(p);
           }}
         />
       )}

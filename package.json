@@ -8,8 +8,11 @@
     "start": "next start --hostname 0.0.0.0",
     "db:seed": "tsx scripts/seed.ts",
     "test": "tsx --test tests/*.test.ts",
-    "test:integration": "tsx --test tests/checkout.integration.ts",
-    "test:ui": "node scripts/verify-ui.mjs"
+    "test:integration": "node scripts/test-database.mjs",
+    "test:ui": "node scripts/verify-ui.mjs",
+    "db:reconcile": "tsx scripts/reconcile.ts",
+    "format": "prettier --write app components lib scripts tests",
+    "format:check": "prettier --check app components lib scripts tests"
   },
   "dependencies": {
     "@tailwindcss/postcss": "^4.3.5",
@@ -30,6 +33,7 @@
     "@types/pg": "^8.15.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "prettier": "^3.10.3",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0"
   },

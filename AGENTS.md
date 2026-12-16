@@ -1,23 +1,33 @@
 # Working on Plentiful
 
-## Product scope
+## Scope and presentation
 
-Plentiful is a local marketplace prototype. All purchases, accounts, cards, and rewards are mocked. Preserve the official wordmark, Outfit typography, responsive light-only design, Tailwind CSS, Next.js, TypeScript, and PostgreSQL checkout.
+All accounts and payments are mocked. Keep Next.js, TypeScript, React, PostgreSQL, Tailwind, the official Plentiful wordmark, and the responsive light-only design. Use existing UI controls. Modal uses Radix Dialog for focus management and prevents dismissal while processing. Respect reduced-motion preferences.
 
-Use existing components under components/ui. The Modal uses Radix Dialog for focus trapping, escape dismissal, and accessible titles. Prevent dismissal during processing.
+## Single source of financial truth
 
-## Accounting invariants
+All customer purchases, merchant confirmation, profiles, attempts, and reward balances use PostgreSQL through lib/commerce.ts. Never reintroduce browser financial state or a parallel checkout. /checkout redirects to the main storefront. localStorage holds only demo session selection. sessionStorage holds a recoverable unfinished checkout.
 
-Use integer cents and lib/rewards.ts. Earn 30% only on card-funded cents, rounded down. Credit-funded amounts earn zero. Validate redemption against both current balance and bill total. Keep retries idempotent and decline paths free of balance changes.
+Compute money as integer cents using lib/rewards.ts. Earn 30% only on card-funded amounts, rounded down. Validate server catalog prices and quantity before quoting a bill. Paid bills and historical payment snapshots must remain immutable.
 
-The storefront uses lib/mock-accounts.ts with versioned local-storage keys. Preserve existing account records and profile changes. Serialize checkout writes with the existing Web Lock and re-read the account before committing. Preserve a stable purchase reference on retries. Account email changes must remain unique.
+Preserve customer/bill row locking, customer-scoped idempotency fingerprints, stable receipt replay, unique payments, signed immutable ledger events, and deferred reconciliation checks. Profile updates must patch only allowed profile columns and must never replace financial records.
 
-The PostgreSQL demonstration at /checkout is separate. Preserve its customer lock, bill lock, unique bill-payment constraint, and atomic ledger writes. Do not reset the Docker volume or user data as part of routine verification.
+Keep declines as durable attempts with no credit change. Keep the original request reference on uncertain network failures. A retry after a confirmed decline gets a new reference. Never expose the internal failure-injection hook to HTTP input.
 
-## Setup and checks
+## Preservation and migrations
 
-Run npm ci, docker compose up -d, npm run db:seed, and npm run dev. See README.md for credentials and DATABASE_URL behavior.
+Use additive versioned migrations under migrations/. Record versions under the startup advisory lock. Never reset database volumes, reseed balances over existing data, or delete original account archives.
 
-Run npm test for accounting checks. Run npm run test:integration with PostgreSQL for atomicity, retry, and concurrency. For UI changes, build with npm run build then run npm run test:ui. Browser checks create and remove a separate PostgreSQL database, require CREATEDB permission, and can use CHROMIUM_EXECUTABLE.
+Earlier browser account archives can be imported transactionally as separate demo accounts. Preserve their original JSON, validate accounting, and reject changed reimports instead of combining balances.
 
-Keep documentation accurate when changing mock accounts, routes, storage behavior, or test coverage. Disclose browser verification only when executed. Never collect real payment details or introduce real payment integrations for this prototype.
+## Verification
+
+Run npm ci, docker compose up -d, npm run db:seed, and npm run dev. See README.md for account details and DATABASE_URL behavior.
+
+- npm test checks accounting boundaries.
+- npm run test:integration creates and drops a dedicated PostgreSQL test database. Never point tests at shared application data without this wrapper.
+- npm run build and npm run test:ui check actual browser checkout and recovery using another isolated database.
+- npm run db:reconcile checks the configured database read-only.
+- npm run format and npm run format:check keep code readable.
+
+Integration and UI roles require CREATEDB. Browser checks can use CHROMIUM_EXECUTABLE. Preserve coverage for concurrency, interrupted responses, rollback, account isolation, and schema restart safety. Update README.md whenever storage, routes, or verification coverage changes. Report only browser checks actually executed. No real payment integrations or credentials belong in this prototype.
