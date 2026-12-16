@@ -15,7 +15,7 @@ export const pool = (state.pool ??= new Pool({
 export async function init() {
   // Request workers need only DML privileges; migrations run explicitly.
   const result = await pool.query(
-    "SELECT 1 FROM schema_migrations WHERE version='002_readiness'",
+    "SELECT 1 FROM schema_migrations WHERE version='004_email_auth'",
   );
   if (!result.rowCount) throw new Error("Database requires npm run db:migrate");
 }

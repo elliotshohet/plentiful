@@ -1,4 +1,5 @@
 "use client";
+import { authClient } from "./auth-client";
 import { useEffect, useSyncExternalStore } from "react";
 import { api } from "./api-client";
 import { mockSessionKey, type MockAccount } from "./contracts";
@@ -34,22 +35,20 @@ function refresh() {
   controller = new AbortController();
   inflight = (async () => {
     try {
-      const id = localStorage.getItem(mockSessionKey);
-      if (!id) {
-        emit({ ...initial, ready: true });
-        return;
-      }
-      const account = await api<MockAccount>(
-        "/api/accounts/" + encodeURIComponent(id),
+      const { account } = await api<{ account: MockAccount | null }>(
+        "/api/session",
         { signal: controller!.signal },
       );
-      if (generation === version && localStorage.getItem(mockSessionKey) === id)
+      if (generation === version) {
+        if (account) localStorage.setItem(mockSessionKey, account.id);
+        else localStorage.removeItem(mockSessionKey);
         emit({
           account,
           ready: true,
           error: "",
           updatedAt: new Date().toISOString(),
         });
+      }
     } catch (e) {
       if (generation === version)
         emit({ ...state, ready: true, error: (e as Error).message });
@@ -99,9 +98,15 @@ export function useAccount() {
       window.removeEventListener("storage", onStorage);
     };
   }, []);
-  function changeAccount(account: MockAccount | null) {
+  async function changeAccount(account: MockAccount | null) {
     invalidate();
     try {
+      if (!account) {
+        const result = await authClient.signOut();
+        if (result.error)
+          throw new Error(result.error.message ?? "Sign out failed. Retry.");
+      }
+      invalidate();
       if (account) localStorage.setItem(mockSessionKey, account.id);
       else localStorage.removeItem(mockSessionKey);
       emit({
@@ -110,11 +115,10 @@ export function useAccount() {
         error: "",
         updatedAt: new Date().toISOString(),
       });
-    } catch {
-      emit({
-        ...state,
-        error: "Browser storage is unavailable. Enable storage and retry.",
-      });
+      return true;
+    } catch (error) {
+      emit({ ...state, error: (error as Error).message });
+      return false;
     }
   }
   return { ...snapshot, refresh, changeAccount };

@@ -255,3 +255,41 @@ The requested implementation covers F01–F15 within the mocked prototype bounda
 ### Remaining limitations
 
 Real authentication, access control, processor integration, deployment, refunds, and merchant bank settlement remain intentionally excluded. Workspaces and demo accounts are public selections. Manual screen-reader/device testing, cross-engine testing, retained backup scheduling, infrastructure monitoring, and remote CI execution are not claimed. No total active human time was instrumented; earlier estimates are prospective human effort, not measured billable time. The work has expanded beyond the original four-hour assessment scope through subsequent requests.
+
+
+## Role-based demo follow-up
+
+Customer, Merchant, and Admin login tabs now select distinct PostgreSQL identities. The default choices are Alex Morgan, Juniper Hair Co., and Plentiful Operations. Existing identities and financial records are retained. Public Admin links were removed, navigation follows the selected role, and workspace gates redirect guests or mismatched roles before rendering financial workspace components. Merchant view is fixed to the assigned store; merchant/admin identities cannot create or pay customer bills. Role and store assignment are excluded from profile PATCH fields. Global sign out allows switching roles.
+
+The mock session still holds only the account ID. These gates are demonstration behavior, not real authentication/API authorization. Migration 003 is additive; all original payments and each existing balance matched the pre-migration snapshot, with no reconciliation issues. Updated verification covers three role sign-ins, merchant scope, wrong-role/guest redirects and sign-out, alongside all prior recovery/accounting tests. No deployment or real identity provider was added.
+
+
+## Storefront presentation follow-up
+
+Discovery now displays ten curated merchants with individual neighborhood/service descriptions and fictional street addresses, while preserving the complete server payment catalog and historical records. The hero explains the 30% card-funded credit rule and its use at another store through a concrete example. Public login offers Customer/Merchant only; guests open the separate admin sign-in at /admin, and no public navigation reveals that route. Product-facing screens no longer carry repeated mock/demo badges. Checkout retains its no-real-money disclosure.
+
+Image generation was explicitly deferred by the user after the built-in image tool was unavailable. No generated store images are claimed; the ten cards retain illustration fallbacks with optional local image fields. Browser checks cover the private admin entry, exactly ten displayed stores, mobile/desktop layouts, accessibility, and 200% text-size reflow. Financial regression coverage remains intact.
+
+## Email authentication and Orders follow-up
+
+Better Auth now uses the Prisma 7 PostgreSQL adapter for persistent users, sessions, and hashed email-code challenges. The requested local code is 00000 and the delivery callback deliberately sends no email. Any new valid email becomes a customer with zero opening credit; existing profile emails link to their original account/role without copying or reseeding balances. Fixed-code verification remains a prototype boundary and does not establish real email ownership.
+
+Session cookies now drive account loading and server-side scope checks; localStorage is only a refresh hint. Account/profile, bill/checkout, reports, admin and order endpoints enforce session ownership or assigned role/store. Profile email edits update the linked auth identity within the same SQL transaction. Legacy password sign-in is disabled. Session expiry does not clear an uncertain payment reference. Additive migration 004 preserves all original financial records; a before/after comparison matched every original payment and existing account balance and reconciliation stayed clean.
+
+Customer navigation includes `/orders` and `/orders/[id]`. Checkout launches email sign-in in a modal, resumes the chosen offer on verification, then opens the persistent order page after a successful payment. Order reload/history requests use Prisma against the existing immutable payment/bill snapshots and verify customer ownership. Signed-out order links preserve a safe return path. Shared receipt content also remains available in merchant/admin review flows.
+
+Prisma is mapped to authentication plus canonical commerce records. Financial writes and complex reporting intentionally retain the existing explicit PostgreSQL transaction engine with row locks, signed ledger events, idempotency fingerprints, unique payments and deferred checks. SQL remains the sole migration owner; no Prisma resets or competing schema history were introduced. Postinstall/build generate the ignored Prisma Client. The CLI's Effect 3 dependency is patched through an override.
+
+New regression coverage includes wrong/expired/revoked sign-in, concurrent first-account provisioning, existing-role/balance preservation, email identity changes, cookie-based ownership checks, Prisma order ownership, recovery classification on session expiry, and the complete modal email-code → checkout → owned order/history/reload journey. Browser fixtures authenticate through actual Better Auth endpoints/cookies; their isolated database increases auth rate limits solely for repeated fixture setup. Manual screen-reader/cross-engine checks and real email/processor/deployment work remain outside the completed local scope. Store-image generation remains deferred by the user.
+
+Latest local verification for the email/Orders update: clean `npm ci --offline` with Prisma generation succeeded; 6 unit tests, 28 isolated PostgreSQL integration tests, 19 Chromium browser tests, production build, TypeScript and formatting passed. Dependency installation reported zero known vulnerabilities after the compatible CLI dependency patch. Browser coverage includes actual OTP/session cookies, responsive Orders/confirmation, the complete guest-modal purchase journey and the prior financial recovery regressions. No remote CI or manual screen-reader certification is claimed.
+
+## Simplified pre-checkout sign-in and public pages
+
+Public login is now a single editable form prefilled with alex@example.test; the role tabs and sample-account picker were removed. Admin retains its separate /admin entry and email default. Guests browse the service/quantity in the same PurchaseFlow component, then Continue to checkout opens the email-code modal. Cancelling and completing sign-in both preserve the selected service and quantity; a verified account returns with its reward controls. No bill is created before authentication. A change to a different signed-in identity closes the prior account's checkout rather than retaining its state.
+
+Public About, FAQ, and Contact links lead to matching pages on desktop and mobile. Contact offers relevant account/order/store help shortcuts without claiming message delivery. The single public Sign in action remains. Updated production build, formatting, and all 19 Chromium tests passed, including the revised guest purchase journey and responsive/axe checks covering the three informational pages.
+
+## Modal-only sign-in shortcuts
+
+Sign-in now opens only as a Radix modal. The shared header button opens it without navigating away; guest protected routes return to the storefront with the matching modal and a safe return path. The requested User, Merchant, and Admin buttons prefill their existing account emails without changing server-assigned roles. The verification input starts at 00000, including after requesting a new challenge. Verification still requires an explicit action and uses Better Auth; no email delivery or authentication bypass was added. Checkout's own modal continues to retain service/quantity and returns to the same purchase. Earlier requirements hiding the admin account choice are superseded by the explicit request for the Admin button; admin remains absent from header navigation.

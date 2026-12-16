@@ -4,23 +4,29 @@
   "private": true,
   "scripts": {
     "dev": "next dev --hostname 0.0.0.0",
-    "build": "next build",
+    "build": "prisma generate && next build",
     "start": "next start --hostname 0.0.0.0",
     "db:seed": "tsx scripts/seed.ts",
     "test": "tsx --test tests/*.test.ts",
     "test:integration": "node scripts/test-database.mjs",
     "test:ui": "node scripts/verify-ui.mjs",
     "db:reconcile": "tsx scripts/reconcile.ts",
-    "format": "prettier --write app components lib scripts tests",
-    "format:check": "prettier --check app components lib scripts tests",
+    "format": "prettier --write app components lib scripts tests prisma.config.ts playwright.config.ts",
+    "format:check": "prettier --check app components lib scripts tests prisma.config.ts playwright.config.ts",
     "db:migrate": "tsx scripts/migrate.ts",
     "typecheck": "tsc --noEmit",
     "test:performance": "node scripts/benchmark.mjs",
-    "db:restore-check": "node scripts/restore-check.mjs"
+    "db:restore-check": "node scripts/restore-check.mjs",
+    "postinstall": "prisma generate",
+    "db:generate": "prisma generate",
+    "docs:screenshots": "node scripts/capture-screenshots.mjs"
   },
   "dependencies": {
     "@fontsource/outfit": "^5.3.1",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "@tailwindcss/postcss": "^4.3.5",
+    "better-auth": "^1.7.30",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.468.0",
@@ -41,8 +47,12 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "prettier": "^3.10.3",
+    "prisma": "^7.10.1",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0"
   },
-  "type": "module"
+  "type": "module",
+  "overrides": {
+    "effect": "3.22.6"
+  }
 }

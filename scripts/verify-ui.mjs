@@ -18,7 +18,13 @@ async function run(args, env) {
 try {
   await admin.query(`CREATE DATABASE "${database}"`);
   url.pathname = "/" + database;
-  const env = { ...process.env, DATABASE_URL: url.href, LOG_LEVEL: "silent" };
+  const env = {
+    ...process.env,
+    DATABASE_URL: url.href,
+    LOG_LEVEL: "silent",
+    AUTH_ISOLATED_TEST: "1",
+    BETTER_AUTH_URL: "http://127.0.0.1:3137",
+  };
   await run(["--import", "tsx", "scripts/seed.ts"], env);
   await run(
     ["node_modules/@playwright/test/cli.js", "test", ...process.argv.slice(2)],

@@ -14,12 +14,14 @@ export function RecordBrowser<T>({
   merchant,
   render,
   title,
+  showScopes = true,
 }: {
   kind: ReportKind;
   customer?: string;
   merchant?: string;
   render: (row: T) => React.ReactNode;
   title: string;
+  showScopes?: boolean;
 }) {
   const fixedCustomer = customer !== undefined,
     fixedMerchant = merchant !== undefined;
@@ -147,7 +149,7 @@ export function RecordBrowser<T>({
             </NativeSelect>
           </label>
         )}
-        {kind === "payments" && (
+        {kind === "payments" && showScopes && (
           <>
             {!fixedMerchant && (
               <label className="grid gap-1 text-sm">

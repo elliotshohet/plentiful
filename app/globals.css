@@ -898,3 +898,217 @@ summary {
 .art-food {
   color: #705328;
 }
+
+/* Explain the shared reward loop through a concrete, readable purchase. */
+.product-hero {
+  gap: clamp(24px, 5vw, 76px);
+  padding: 64px 0;
+}
+.product-hero h1 {
+  font-size: clamp(2.5rem, 5vw, 4.5rem);
+  letter-spacing: -0.045em;
+  line-height: 1.06;
+}
+.product-hero .hero-copy > p {
+  max-width: 520px;
+}
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.hero-secondary {
+  border: 1px solid var(--line);
+  min-height: 48px;
+}
+.product-hero .hero-copy > .hero-terms {
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  margin: 20px 0 0;
+  max-width: 460px;
+}
+.rewards-story {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: clamp(18px, 3vw, 30px);
+  box-shadow: 0 20px 60px #143c2f0a;
+  min-width: 0;
+}
+.rewards-story-heading {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin-bottom: 28px;
+}
+.story-example {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+.story-purchase {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.9375rem;
+}
+.story-purchase > div {
+  flex: 1;
+  min-width: 0;
+}
+.story-purchase > strong {
+  white-space: nowrap;
+}
+.story-purchase p,
+.story-next p {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  line-height: 1.5;
+  margin-top: 4px;
+}
+.story-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  background: #f3e9df;
+  color: #654632;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.story-earned {
+  margin-top: 22px;
+  border-radius: 16px;
+  padding: 20px;
+  background: var(--tint);
+  color: var(--green);
+}
+.story-earned > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.875rem;
+}
+.story-earned > strong {
+  display: block;
+  font-size: clamp(2.2rem, 4vw, 3rem);
+  font-weight: 550;
+  line-height: 1.2;
+  margin-top: 8px;
+  letter-spacing: -0.04em;
+}
+.story-connector {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: center;
+  color: var(--green);
+  margin: 16px 0;
+}
+.story-connector span {
+  height: 1px;
+  width: 40px;
+  background: var(--line);
+}
+.story-next {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.story-next > div {
+  flex: 1;
+}
+.story-next small {
+  display: block;
+  font-size: 0.625rem;
+  color: var(--muted);
+  letter-spacing: 0.07em;
+  margin-bottom: 4px;
+}
+.story-next strong {
+  font-size: 0.9375rem;
+}
+.story-next .story-icon {
+  background: #f0e3c9;
+}
+.story-next > svg {
+  color: var(--green);
+  flex-shrink: 0;
+}
+.story-footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  margin-top: 22px;
+}
+.store-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.store-info > .store-address {
+  font-size: 0.75rem;
+  margin-top: 3px;
+  color: var(--muted);
+}
+.store-info > p {
+  min-height: 44px;
+  line-height: 1.5;
+}
+.store-info > .store-address {
+  min-height: 0;
+}
+@media (max-width: 760px) {
+  .product-hero {
+    grid-template-columns: 1fr;
+    padding: 36px 0;
+  }
+  .product-hero h1 {
+    font-size: clamp(2.5rem, 9vw, 3.75rem);
+  }
+  .rewards-story {
+    max-width: 540px;
+    width: 100%;
+  }
+}
+@media (max-width: 380px) {
+  .hero-actions > * {
+    width: 100%;
+  }
+  .story-purchase {
+    flex-wrap: wrap;
+  }
+  .story-purchase > strong {
+    margin-left: 58px;
+  }
+  .story-next {
+    padding: 12px;
+    gap: 9px;
+  }
+  .story-next > svg {
+    display: none;
+  }
+}
+.rewards-story-heading > span,
+.story-next > div,
+.story-footer > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.product-hero > *,
+.story-earned > div > span {
+  min-width: 0;
+}

@@ -1,8 +1,9 @@
 "use client";
+import { WorkspaceGate } from "@/components/ui/workspace-gate";
 
 import { SiteHeader } from "@/components/ui/site-header";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AccountPanel } from "@/components/marketplace/account-panel";
 import { Receipt, PurchaseFlow } from "@/components/marketplace/purchase-flow";
@@ -13,33 +14,11 @@ import {
   type Purchase,
 } from "@/lib/contracts";
 import { loadIntent } from "@/lib/checkout-intent";
-import { useAccount, markAccountStale } from "@/lib/use-account";
-import { api } from "@/lib/api-client";
-import { useQueryState } from "@/lib/use-query-state";
-import type { MockAccount } from "@/lib/contracts";
+import { useAccount } from "@/lib/use-account";
 
-export default function AccountPage() {
+function AccountPageContent() {
   const { account, ready, error, changeAccount, refresh } = useAccount();
-  const [persona] = useQueryState("persona", "", [
-    "alex",
-    "jordan",
-    "newcomer",
-  ]);
-  useEffect(() => {
-    if (!persona) return;
-    let active = true;
-    void api<MockAccount>("/api/accounts/" + persona)
-      .then((next) => {
-        if (active) changeAccount(next);
-      })
-      .catch((error) => {
-        if (active)
-          markAccountStale("Could not select demo account: " + error.message);
-      });
-    return () => {
-      active = false;
-    };
-  }, [persona]);
+  const router = useRouter();
   const [receipt, setReceipt] = useState<Purchase | null>(null);
   const [activeBill, setActiveBill] = useState<Bill | null>(null);
   useEffect(() => {
@@ -63,12 +42,14 @@ export default function AccountPage() {
       <main id="main-content" tabIndex={-1} className="mx-auto max-w-5xl py-8">
         {account && (
           <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-tint p-5">
-            <div className="flex items-center gap-3">
+            <div className="flex min-w-0 items-center gap-3">
               <span className="text-4xl" aria-hidden="true">
                 {account.avatar}
               </span>
-              <div>
-                <p className="text-xl font-semibold">{account.name}</p>
+              <div className="min-w-0">
+                <p className="break-words text-xl font-semibold">
+                  {account.name}
+                </p>
                 <p className="break-all text-sm text-muted">{account.email}</p>
               </div>
             </div>
@@ -96,16 +77,21 @@ export default function AccountPage() {
             key={account?.id ?? "guest"}
             page
             account={account}
-            onChange={changeAccount}
+            onChange={async (next) => {
+              await changeAccount(next);
+              const target = new URLSearchParams(location.search).get("next");
+              if (
+                next?.role === "customer" &&
+                target &&
+                /^\/orders(?:\/[^/?#]+)?$/.test(target)
+              )
+                router.push(target);
+            }}
             onClose={() => {}}
             onReceipt={setReceipt}
             onBill={setActiveBill}
           />
         )}
-        <p className="mt-5 flex items-center gap-2 text-sm text-muted">
-          <ShieldCheck size={17} />
-          Demo account · All payments and saved cards are simulated.
-        </p>
       </main>
       {activeBill && account && (
         <PurchaseFlow
@@ -130,7 +116,7 @@ export default function AccountPage() {
           onClose={() => setActiveBill(null)}
           onComplete={(p) => {
             setActiveBill(null);
-            setReceipt(p);
+            router.push("/orders/" + p.id);
           }}
         />
       )}
@@ -138,5 +124,13 @@ export default function AccountPage() {
         <Receipt purchase={receipt} onClose={() => setReceipt(null)} />
       )}
     </div>
+  );
+}
+
+export default function AccountPage() {
+  return (
+    <WorkspaceGate role="customer">
+      <AccountPageContent />
+    </WorkspaceGate>
   );
 }

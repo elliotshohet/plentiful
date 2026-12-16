@@ -1,8 +1,9 @@
 "use client";
+import { WorkspaceGate } from "@/components/ui/workspace-gate";
+import { useAccount } from "@/lib/use-account";
 import { SiteHeader } from "@/components/ui/site-header";
 import { RecordBrowser } from "@/components/ui/record-browser";
 import { NativeSelect } from "@/components/ui/native-select";
-import { useQueryState } from "@/lib/use-query-state";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api-client";
 import { field, money } from "@/lib/format";
@@ -19,8 +20,9 @@ type Bill = {
   rewards: number;
   paid_at: string;
 };
-export default function MerchantPage() {
-  const [merchant, setMerchant] = useQueryState("merchant", "merchant-17");
+function MerchantPageContent() {
+  const { account } = useAccount();
+  const merchant = account!.merchantId!;
   const [choices, setChoices] = useState<Merchant[]>([]),
     [error, setError] = useState("");
   useEffect(() => {
@@ -39,7 +41,7 @@ export default function MerchantPage() {
         <h1 className="text-3xl font-semibold">Merchant payments</h1>
         <p className="my-3 text-muted">
           Review bills and funding from the same records your customers see.
-          Refresh for newer activity.
+          Your store only · Refresh for newer activity.
         </p>
         {error && (
           <p role="alert" className="text-danger">
@@ -52,13 +54,15 @@ export default function MerchantPage() {
             aria-label="Merchant"
             className={field}
             value={merchant}
-            onChange={(e) => setMerchant(e.target.value)}
+            disabled
           >
-            {choices.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
+            {choices
+              .filter((m) => m.id === merchant)
+              .map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
           </NativeSelect>
         </label>
         <RecordBrowser<Bill>
@@ -108,5 +112,13 @@ export default function MerchantPage() {
         />
       </main>
     </div>
+  );
+}
+
+export default function MerchantPage() {
+  return (
+    <WorkspaceGate role="merchant">
+      <MerchantPageContent />
+    </WorkspaceGate>
   );
 }

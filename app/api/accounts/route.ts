@@ -1,24 +1,20 @@
-import { body, respond, AppError, text } from "@/lib/http";
-import { listAccounts, getAccount } from "@/lib/commerce";
-import { demoPassword } from "@/lib/contracts";
+import { respond, AppError } from "@/lib/http";
+import { listAccounts } from "@/lib/commerce";
 export const dynamic = "force-dynamic";
+// Only fixture buttons are listed publicly; account details require a session.
 export async function GET() {
-  return respond(listAccounts);
+  return respond(async () =>
+    (await listAccounts()).filter((a) =>
+      ["alex", "merchant-demo", "admin-demo"].includes(a.id),
+    ),
+  );
 }
-export async function POST(request: Request) {
-  return respond(async () => {
-    const data = await body(request);
-    const email = text(data.email, "Email").toLowerCase();
-    if (data.password !== demoPassword)
-      throw new AppError(
-        400,
-        "INVALID_LOGIN",
-        "Use a demo account and password plentiful-demo.",
-      );
-    const accounts = await listAccounts();
-    const found = accounts.find((a) => a.email.toLowerCase() === email);
-    if (!found)
-      throw new AppError(400, "INVALID_LOGIN", "Demo account not found.");
-    return getAccount(found.id);
+export async function POST(_request: Request) {
+  return respond(() => {
+    throw new AppError(
+      400,
+      "EMAIL_CODE_REQUIRED",
+      "Sign in using your email address and verification code.",
+    );
   });
 }

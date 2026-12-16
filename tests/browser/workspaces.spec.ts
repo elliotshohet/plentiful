@@ -1,9 +1,28 @@
 import AxeBuilder from "@axe-core/playwright";
-import { test, expect } from "./fixtures";
+import { test, expect, selectIdentity } from "./fixtures";
 test("responsive workspaces, keyboard navigation, local fonts, and accessibility", async ({
   page,
+  customerId,
 }) => {
-  for (const route of ["/", "/account", "/merchant", "/admin", "/demo"]) {
+  for (const route of [
+    "/",
+    "/account",
+    "/orders",
+    "/merchant",
+    "/admin",
+    "/demo",
+    "/about",
+    "/faq",
+    "/contact",
+  ]) {
+    await selectIdentity(
+      page,
+      route === "/admin"
+        ? "admin-demo"
+        : route === "/merchant"
+          ? "merchant-demo"
+          : customerId,
+    );
     await page.goto(route);
     await expect(page.locator("h1")).toBeVisible();
     for (const width of [320, 768, 1440]) {
@@ -36,11 +55,8 @@ test("responsive workspaces, keyboard navigation, local fonts, and accessibility
   await page.setViewportSize({ width: 320, height: 900 });
   await page.goto("/");
   await page.getByRole("button", { name: "Open navigation" }).click();
-  await page
-    .getByRole("link", { name: "Merchant", exact: true })
-    .last()
-    .click();
-  await expect(page).toHaveURL(/\/merchant/);
+  await page.getByRole("link", { name: "Account", exact: true }).last().click();
+  await expect(page).toHaveURL(/\/account/);
   await page.goto("/");
   await page.keyboard.press("Tab");
   await expect(
@@ -52,11 +68,22 @@ test("responsive workspaces, keyboard navigation, local fonts, and accessibility
   // additionally exercise 200% text sizing without distorting media queries.
   await page.setViewportSize({ width: 320, height: 900 });
   await page.addStyleTag({ content: "html{font-size:200%}" });
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
+  const zoomLayout = await page.evaluate(() => ({
+    fits: document.documentElement.scrollWidth <= innerWidth,
+    overflow: Array.from(document.querySelectorAll("body *"))
+      .filter(
+        (el) =>
+          el.getBoundingClientRect().right > innerWidth + 1 &&
+          el.getBoundingClientRect().width > 0,
+      )
+      .slice(0, 8)
+      .map((el) => ({
+        tag: el.tagName,
+        class: el.className,
+        right: el.getBoundingClientRect().right,
+      })),
+  }));
+  expect(zoomLayout.fits, JSON.stringify(zoomLayout.overflow)).toBe(true);
 });
 test("account sections and filters survive reload and Back, failed saves stay unsaved", async ({
   page,
@@ -92,6 +119,7 @@ test("account sections and filters survive reload and Back, failed saves stay un
 test("admin server search, scopes, receipt, and query-backed sections", async ({
   page,
 }) => {
+  await selectIdentity(page, "admin-demo");
   await page.goto("/admin?section=Payments");
   await page.getByLabel("Search payments").fill("demo-st");
   await expect(page.getByText(/1 of 1 matching records/)).toBeVisible();
@@ -108,7 +136,6 @@ test("admin server search, scopes, receipt, and query-backed sections", async ({
 
 test("account switching discards delayed responses from the prior account", async ({
   page,
-  customerId,
 }) => {
   await page.goto("/account?section=Profile");
   await expect(page.getByLabel("Display name")).toHaveValue("Demo Customer");
@@ -119,7 +146,13 @@ test("account switching discards delayed responses from the prior account", asyn
     requested = new Promise<void>((r) => {
       started = r;
     });
-  await page.route("**/api/accounts/" + customerId, async (route) => {
+  let captured = false;
+  await page.route("**/api/session", async (route) => {
+    if (captured) {
+      await route.continue();
+      return;
+    }
+    captured = true;
     const response = await route.fetch();
     started();
     await held;
@@ -127,15 +160,7 @@ test("account switching discards delayed responses from the prior account", asyn
   });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await requested;
-  await page.evaluate(() => {
-    localStorage.setItem("plentiful-session-v2", "jordan");
-    window.dispatchEvent(
-      new StorageEvent("storage", {
-        key: "plentiful-session-v2",
-        newValue: "jordan",
-      }),
-    );
-  });
+  await selectIdentity(page, "jordan");
   await expect(page.getByLabel("Display name")).toHaveValue("Jordan Lee");
   release();
   await expect(page.getByLabel("Display name")).toHaveValue("Jordan Lee");
@@ -144,7 +169,8 @@ test("account switching discards delayed responses from the prior account", asyn
 test("Demo tools selects the empty persona and labels synthetic attention", async ({
   page,
 }) => {
-  await page.goto("/account?persona=newcomer");
+  await selectIdentity(page, "newcomer");
+  await page.goto("/account");
   await expect(
     page.getByText("Taylor Chen", { exact: true }).first(),
   ).toBeVisible();
@@ -154,6 +180,7 @@ test("Demo tools selects the empty persona and labels synthetic attention", asyn
       .getByRole("region", { name: "Orders", exact: true })
       .getByText("No records match these filters."),
   ).toBeVisible();
+  await selectIdentity(page, "admin-demo");
   await page.goto("/admin?scenario=attention");
   await expect(page.getByText(/synthetic/i).first()).toBeVisible();
 });

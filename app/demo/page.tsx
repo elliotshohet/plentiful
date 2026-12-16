@@ -1,10 +1,12 @@
+"use client";
 import Link from "next/link";
-import type { Metadata } from "next";
+import { useAccount } from "@/lib/use-account";
 import { SiteHeader } from "@/components/ui/site-header";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-export const metadata: Metadata = { title: "Demo tools · Plentiful" };
 export default function Demo() {
+  const { account } = useAccount();
+  const role = account?.role ?? "customer";
   const scenarios = [
     {
       name: "Approved payment",
@@ -56,11 +58,12 @@ export default function Demo() {
           all purchases are simulated. Financial records stay in PostgreSQL.
         </p>
         <section className="mb-6 grid gap-3 sm:grid-cols-3">
-          {[
-            { name: "Customer", url: "/account?persona=alex" },
-            { name: "Merchant", url: "/merchant" },
-            { name: "Admin", url: "/admin" },
-          ].map((p) => (
+          {(role === "admin"
+            ? [{ name: "Operations", url: "/admin" }]
+            : role === "merchant"
+              ? [{ name: "Merchant", url: "/merchant" }]
+              : [{ name: "Customer", url: "/account" }]
+          ).map((p) => (
             <Button
               key={p.name}
               asChild
@@ -71,15 +74,23 @@ export default function Demo() {
           ))}
         </section>
         <section className="grid gap-4 sm:grid-cols-2">
-          {scenarios.map((s) => (
-            <Card key={s.name} className="border border-edge bg-surface p-5">
-              <h2 className="text-xl font-semibold">{s.name}</h2>
-              <p className="my-3 text-sm text-muted">{s.text}</p>
-              <Button asChild className="market-primary">
-                <Link href={s.url}>Open scenario</Link>
-              </Button>
-            </Card>
-          ))}
+          {scenarios
+            .filter((s) =>
+              role === "admin"
+                ? s.url.includes("attention")
+                : role === "customer"
+                  ? !s.url.includes("attention")
+                  : false,
+            )
+            .map((s) => (
+              <Card key={s.name} className="border border-edge bg-surface p-5">
+                <h2 className="text-xl font-semibold">{s.name}</h2>
+                <p className="my-3 text-sm text-muted">{s.text}</p>
+                <Button asChild className="market-primary">
+                  <Link href={s.url}>Open scenario</Link>
+                </Button>
+              </Card>
+            ))}
         </section>
       </main>
     </div>

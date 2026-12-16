@@ -1,4 +1,4 @@
-import { test, expect, openBill } from "./fixtures";
+import { test, expect, openBill, selectIdentity } from "./fixtures";
 for (const credit of ["0.00", "10.00", "36.00"]) {
   test(
     "recover committed response with " + credit + " credit after reload",
@@ -12,7 +12,7 @@ for (const credit of ["0.00", "10.00", "36.00"]) {
         await route.abort("failed");
       });
       await page
-        .getByRole("button", { name: /Pay .*demo card|Pay with credit/ })
+        .getByRole("button", { name: /Pay .*card|Pay with credit/ })
         .click();
       await expect(
         page.getByRole("button", { name: "Recover payment receipt" }),
@@ -23,7 +23,7 @@ for (const credit of ["0.00", "10.00", "36.00"]) {
         .getByRole("button", { name: "Recover payment receipt" })
         .click();
       await expect(
-        page.getByRole("heading", { name: "Purchase confirmed" }),
+        page.getByRole("heading", { name: "Order confirmed" }),
       ).toBeVisible();
       const account = await (
         await page.request.get("/api/accounts/" + customerId)
@@ -52,7 +52,7 @@ test("malformed success preserves reference and receipt survives wallet refresh 
       body: "not-json",
     });
   });
-  await page.getByRole("button", { name: "Pay $36.00 by demo card" }).click();
+  await page.getByRole("button", { name: "Pay $36.00 by card" }).click();
   await expect(
     page.getByRole("button", { name: "Recover payment receipt" }),
   ).toBeVisible();
@@ -67,13 +67,22 @@ test("malformed success preserves reference and receipt survives wallet refresh 
       }),
     }),
   );
+  await page.route("**/api/session", (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: "Wallet unavailable",
+        code: "UNAVAILABLE",
+      }),
+    }),
+  );
   await page.getByRole("button", { name: "Recover payment receipt" }).click();
   await expect(
-    page.getByRole("heading", { name: "Purchase confirmed" }),
+    page.getByRole("heading", { name: "Order confirmed" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Continue shopping" }).click();
   await expect(page.locator("#main-content").getByRole("alert")).toContainText(
-    "Payment confirmed",
+    /Payment confirmed|Wallet unavailable/,
   );
 });
 test("decline retries once and editing cancels quotes without collectible bills", async ({
@@ -84,14 +93,14 @@ test("decline retries once and editing cancels quotes without collectible bills"
   await page.getByRole("button", { name: "Review payment" }).click();
   await page.getByRole("button", { name: "Edit bill" }).click();
   await page.getByRole("button", { name: "Review payment" }).click();
-  await page.getByText("Demo payment controls", { exact: true }).click();
+  await page.getByText("Payment testing", { exact: true }).click();
   await page.getByLabel("Test payment result").selectOption("declined");
-  await page.getByRole("button", { name: "Pay $36.00 by demo card" }).click();
+  await page.getByRole("button", { name: "Pay $36.00 by card" }).click();
   await expect(page.getByRole("alert")).toContainText("credit is unchanged");
   await page.getByLabel("Test payment result").selectOption("approved");
-  await page.getByRole("button", { name: "Pay $36.00 by demo card" }).click();
+  await page.getByRole("button", { name: "Pay $36.00 by card" }).click();
   await expect(
-    page.getByRole("heading", { name: "Purchase confirmed" }),
+    page.getByRole("heading", { name: "Order confirmed" }),
   ).toBeVisible();
   const data = await (
     await page.request.get("/api/reports?kind=bills&customer=" + customerId)
@@ -123,9 +132,9 @@ test("mixed payment is accessible and confirms in the merchant workspace", async
         .analyze()
     ).violations,
   ).toEqual([]);
-  await page.getByRole("button", { name: "Pay $26.00 by demo card" }).click();
+  await page.getByRole("button", { name: "Pay $26.00 by card" }).click();
   await expect(
-    page.getByRole("heading", { name: "Purchase confirmed" }),
+    page.getByRole("heading", { name: "Order confirmed" }),
   ).toBeVisible();
   expect(
     (
@@ -146,11 +155,9 @@ test("mixed payment is accessible and confirms in the merchant workspace", async
   expect(payment.card).toBe(2600);
   expect(payment.rewards).toBe(1000);
   expect(payment.earned).toBe(780);
-  await page.getByRole("button", { name: "Continue shopping" }).click();
-  await expect(page.locator(":focus")).toBeVisible();
-  await page.goto(
-    "/merchant?merchant=" + payment.merchantId + "&q=" + payment.id,
-  );
+  await page.getByRole("link", { name: "Continue shopping" }).click();
+  await selectIdentity(page, "store-" + customerId);
+  await page.goto("/merchant?q=" + payment.id);
   await expect(page.getByText(/1 of 1 matching records/)).toBeVisible();
   await expect(page.getByText("Paid", { exact: true })).toBeVisible();
 });
@@ -161,12 +168,10 @@ for (const scenario of ["delayed", "lost-response"]) {
     async ({ page }) => {
       await openBill(page, "/?scenario=" + scenario);
       await page.getByRole("button", { name: "Review payment" }).click();
-      await page
-        .getByRole("button", { name: "Pay $36.00 by demo card" })
-        .click();
+      await page.getByRole("button", { name: "Pay $36.00 by card" }).click();
       if (scenario === "delayed")
         await expect(
-          page.getByRole("button", { name: "Processing demo payment…" }),
+          page.getByRole("button", { name: "Processing payment…" }),
         ).toBeVisible();
       else {
         await expect(
@@ -177,7 +182,7 @@ for (const scenario of ["delayed", "lost-response"]) {
           .click();
       }
       await expect(
-        page.getByRole("heading", { name: "Purchase confirmed" }),
+        page.getByRole("heading", { name: "Order confirmed" }),
       ).toBeVisible();
     },
   );

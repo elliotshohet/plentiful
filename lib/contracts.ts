@@ -1,8 +1,8 @@
 export const demoPassword = "plentiful-demo";
 export const mockSessionKey = "plentiful-session-v2";
 export const demoCards = [
-  { id: "everyday", label: "Everyday demo card", last4: "4242" },
-  { id: "weekend", label: "Weekend demo card", last4: "1881" },
+  { id: "everyday", label: "Everyday card", last4: "4242" },
+  { id: "weekend", label: "Weekend card", last4: "1881" },
 ];
 export type Purchase = {
   currency?: "USD";
@@ -20,6 +20,8 @@ export type Purchase = {
   cardLabel: string;
 };
 export type MockAccount = {
+  role: import("./demo-roles").DemoRole;
+  merchantId: string | null;
   id: string;
   name: string;
   email: string;

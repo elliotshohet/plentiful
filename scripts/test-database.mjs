@@ -23,7 +23,13 @@ try {
   if (setupCode !== 0) throw new Error("Test database setup failed");
   const child = spawn(
     process.execPath,
-    ["--import", "tsx", "--test", "tests/checkout.integration.ts"],
+    [
+      "--import",
+      "tsx",
+      "--test",
+      "tests/checkout.integration.ts",
+      "tests/auth.integration.ts",
+    ],
     {
       env: { ...process.env, DATABASE_URL: url.href, LOG_LEVEL: "silent" },
       stdio: "inherit",

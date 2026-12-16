@@ -18,6 +18,8 @@ import { importBrowserAccounts } from "../lib/import-accounts";
 
 after(async () => {
   await pool.end();
+  const { prisma } = await import("../lib/prisma");
+  await prisma.$disconnect();
 });
 async function customer() {
   await init();
@@ -229,9 +231,34 @@ test("HTTP validates malformed JSON and preserves error categories", async () =>
   assert.equal(malformed.status, 400);
   const id = await customer(),
     b = await bill(id);
+  const { auth } = await import("../lib/auth");
+  const authRequest = (path: string, data: unknown) =>
+    auth.handler(
+      new Request("http://localhost:3000/api/auth/" + path, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "http://localhost:3000",
+        },
+        body: JSON.stringify(data),
+      }),
+    );
+  await authRequest("email-otp/send-verification-otp", {
+    email: id + "@example.test",
+    type: "sign-in",
+  });
+  const signed = await authRequest("sign-in/email-otp", {
+    email: id + "@example.test",
+    otp: "00000",
+  });
+  const cookie = signed.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0])
+    .join("; ");
   const declined = await POST(
     new Request("http://localhost/api/checkout", {
       method: "POST",
+      headers: { cookie },
       body: JSON.stringify({ ...input(id, b.id), simulateFailure: true }),
     }),
   );
@@ -573,4 +600,46 @@ test("additive upgrade preserves populated legacy bills, receipts, and balances"
     await old.end();
     await pool.query(`DROP DATABASE "${database}" WITH (FORCE)`);
   }
+});
+
+test("demo roles remain separate and cannot create or fund customer bills", async () => {
+  const merchant = await getAccount("merchant-demo"),
+    admin = await getAccount("admin-demo");
+  assert.equal(merchant.role, "merchant");
+  assert.equal(merchant.merchantId, "merchant-1");
+  assert.equal(admin.role, "admin");
+  for (const id of [merchant.id, admin.id]) {
+    await assert.rejects(
+      createBill({
+        customerId: id,
+        merchantId: "merchant-17",
+        itemIndex: 0,
+        quantity: 1,
+        draftKey: randomUUID(),
+      }),
+      { code: "CUSTOMER_REQUIRED" },
+    );
+    const customerId = await customer(),
+      b = await bill(customerId);
+    await assert.rejects(checkout(input(id, b.id)), {
+      code: "CUSTOMER_REQUIRED",
+    });
+    await assert.rejects(patchAccount(id, { role: "customer" }), {
+      code: "INVALID_REQUEST",
+    });
+  }
+  const { POST: login } = await import("../app/api/accounts/route");
+  const response = await login(
+    new Request("http://localhost/api/accounts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: merchant.email,
+        password: "plentiful-demo",
+        role: "customer",
+      }),
+    }),
+  );
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).code, "EMAIL_CODE_REQUIRED");
 });

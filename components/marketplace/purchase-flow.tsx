@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, CreditCard, LoaderCircle, ReceiptText } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
@@ -32,9 +32,20 @@ export function Receipt({
   return (
     <Modal
       title="Purchase confirmed"
-      description="Demo receipt. No real funds were transferred."
+      description="Your payment details and reward credit."
       onClose={onClose}
     >
+      <ReceiptDetails purchase={p} />
+      <Button className="market-primary mt-5 w-full" onClick={onClose}>
+        Continue shopping
+      </Button>
+    </Modal>
+  );
+}
+
+export function ReceiptDetails({ purchase: p }: { purchase: Purchase }) {
+  return (
+    <>
       <div
         role="status"
         className="receipt-confirmation mb-4 flex items-center gap-2 text-accent"
@@ -51,23 +62,22 @@ export function Receipt({
         <dd>{money(p.total)}</dd>
         <dt>Reward credit used</dt>
         <dd>{money(p.rewards)}</dd>
-        <dt>Demo card paid</dt>
+        <dt>Card paid</dt>
         <dd>{money(p.card)}</dd>
         <dt>Reward credit earned</dt>
         <dd>{money(p.earned)}</dd>
       </dl>
       <p className="text-sm">
-        {p.card ? p.cardLabel : "Fully paid with reward credit"}
+        {p.card
+          ? p.cardLabel.replace(/\bdemo /gi, "")
+          : "Fully paid with reward credit"}
       </p>
       <p className="mt-2 text-sm text-muted">
         {new Date(p.date).toLocaleString()}
       </p>
       <p className="mt-2 break-all font-mono text-xs">Bill {p.billId}</p>
       <p className="mt-2 break-all font-mono text-xs">Payment {p.id}</p>
-      <Button className="market-primary mt-5 w-full" onClick={onClose}>
-        Continue shopping
-      </Button>
-    </Modal>
+    </>
   );
 }
 
@@ -78,9 +88,13 @@ export function PurchaseFlow({
   onClose,
   onComplete,
   existingBill,
+  onSignIn,
+  hidden = false,
 }: {
   merchant: (typeof mockMerchants)[number];
-  account: MockAccount;
+  account: MockAccount | null;
+  onSignIn?: () => void;
+  hidden?: boolean;
   onAccount: (a: MockAccount) => void;
   onClose: () => void;
   onComplete: (p: Purchase) => void;
@@ -88,7 +102,9 @@ export function PurchaseFlow({
 }) {
   const [restored] = useState(() => {
     const value = loadIntent();
-    return value?.customerId === account.id &&
+    return value &&
+      account &&
+      value.customerId === account.id &&
       value.merchantId === merchant.id &&
       (!existingBill || value.billId === existingBill.id)
       ? value
@@ -108,16 +124,18 @@ export function PurchaseFlow({
   );
   const [credit, setCredit] = useState(
     restored?.credit ??
-      (account.preferences?.autoCredit
+      (account?.preferences?.autoCredit
         ? (
             Math.min(
-              account.balance,
+              account?.balance ?? 0,
               existingBill?.total ?? merchant.items[0].cents,
             ) / 100
           ).toFixed(2)
         : "0.00"),
   );
-  const [cardId, setCardId] = useState(restored?.cardId ?? account.defaultCard);
+  const [cardId, setCardId] = useState(
+    restored?.cardId ?? account?.defaultCard ?? "everyday",
+  );
   const [outcome, setOutcome] = useState<
     "approved" | "declined" | "delayed" | "lost-response"
   >(
@@ -145,7 +163,7 @@ export function PurchaseFlow({
     submission.current && restored
       ? restored.total
       : (existingBill?.total ?? item.cents * quantity);
-  const balance = accountBalance(account);
+  const balance = account ? accountBalance(account) : 0;
   const rewardCents = Math.round(Number(credit) * 100);
   const valid =
     /^\d+(\.\d{1,2})?$/.test(credit) &&
@@ -159,6 +177,7 @@ export function PurchaseFlow({
     submission.current ? total : balance,
   );
   function remember(extra: Record<string, unknown> = {}) {
+    if (!account) return;
     sessionStorage.setItem(
       "plentiful-pending",
       JSON.stringify({
@@ -180,6 +199,10 @@ export function PurchaseFlow({
     );
   }
   async function review() {
+    if (!account) {
+      onSignIn?.();
+      return;
+    }
     if (inFlight.current || !valid) return;
     inFlight.current = true;
     setPhase("preparing");
@@ -214,6 +237,10 @@ export function PurchaseFlow({
     }
   }
   async function pay() {
+    if (!account) {
+      onSignIn?.();
+      return;
+    }
     if (inFlight.current || (!submission.current && !valid)) return;
     inFlight.current = true;
     invalidateAccount();
@@ -243,7 +270,7 @@ export function PurchaseFlow({
         throw new ApiError(
           0,
           "TRANSPORT",
-          "Demo: the payment completed but its response was lost. Recover its receipt.",
+          "The payment completed but its response was lost. Recover its receipt.",
         );
       }
       const parsed = receiptSchema.safeParse(result.receipt);
@@ -279,6 +306,7 @@ export function PurchaseFlow({
     }
   }
   async function editBill(cancel = false) {
+    if (!account) return;
     if (inFlight.current || uncertain) return;
     setPhase("preparing");
     setError("");
@@ -299,12 +327,25 @@ export function PurchaseFlow({
       setPhase("review");
     }
   }
+  const previousIdentity = useRef(account?.id);
+  useEffect(() => {
+    if (previousIdentity.current && previousIdentity.current !== account?.id)
+      onClose();
+    else if (account) previousIdentity.current = account.id;
+  }, [account?.id]);
+  const startedAsGuest = useRef(!account);
+  useEffect(() => {
+    if (!account || !startedAsGuest.current) return;
+    startedAsGuest.current = false;
+    setCardId(account.defaultCard);
+    if (account.preferences.autoCredit)
+      setCredit((Math.min(account.balance, total) / 100).toFixed(2));
+  }, [account?.id]);
+  if (hidden) return null;
   return (
     <Modal
       title={step === "bill" ? "Your bill" : "Review your payment"}
-      description={
-        merchant.name + " · Simulated checkout with fictional saved cards"
-      }
+      description={merchant.name + " · Review your bill and choose how to pay"}
       onClose={onClose}
       busy={busy}
     >
@@ -315,7 +356,7 @@ export function PurchaseFlow({
         <ReceiptText size={17} />
         <span role="status">
           {busy
-            ? "Processing demo request…"
+            ? "Preparing your bill…"
             : uncertain
               ? "Recovering original payment"
               : step === "bill"
@@ -369,39 +410,46 @@ export function PurchaseFlow({
             </NativeSelect>
           </label>
           <p className="text-sm text-muted">
-            Demo prices include applicable taxes. No additional fees.
+            Prices include applicable taxes. No additional fees.
           </p>
-          <div className="rounded-lg bg-tint p-3">
-            <label className="grid gap-1">
-              Reward credit to apply
-              <Input
-                inputMode="decimal"
-                value={credit}
-                onChange={(e) => setCredit(e.target.value)}
-                className={field}
-                aria-invalid={!valid}
-                aria-describedby="credit-help"
-              />
-            </label>
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <span id="credit-help" className="text-sm">
-                {money(balance)} available
-              </span>
-              <Button
-                className="border border-edge"
-                onClick={() =>
-                  setCredit((Math.min(balance, total) / 100).toFixed(2))
-                }
-              >
-                Use max
-              </Button>
+          {account ? (
+            <div className="rounded-lg bg-tint p-3">
+              <label className="grid gap-1">
+                Reward credit to apply
+                <Input
+                  inputMode="decimal"
+                  value={credit}
+                  onChange={(e) => setCredit(e.target.value)}
+                  className={field}
+                  aria-invalid={!valid}
+                  aria-describedby="credit-help"
+                />
+              </label>
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <span id="credit-help" className="text-sm">
+                  {money(balance)} available
+                </span>
+                <Button
+                  className="border border-edge"
+                  onClick={() =>
+                    setCredit((Math.min(balance, total) / 100).toFixed(2))
+                  }
+                >
+                  Use max
+                </Button>
+              </div>
+              {!valid && (
+                <p role="alert" className="text-sm text-danger">
+                  Enter an amount from $0.00 to{" "}
+                  {money(Math.min(balance, total))}.
+                </p>
+              )}
             </div>
-            {!valid && (
-              <p role="alert" className="text-sm text-danger">
-                Enter an amount from $0.00 to {money(Math.min(balance, total))}.
-              </p>
-            )}
-          </div>
+          ) : (
+            <p className="rounded-lg bg-tint p-3 text-sm">
+              Sign in at checkout to use your reward credit.
+            </p>
+          )}
         </div>
       ) : (
         <div className="rounded-lg bg-tint p-3">
@@ -427,7 +475,11 @@ export function PurchaseFlow({
           className="market-primary w-full"
           onClick={() => void review()}
         >
-          {busy ? "Preparing bill…" : "Review payment"}
+          {busy
+            ? "Preparing bill…"
+            : account
+              ? "Review payment"
+              : "Continue to checkout"}
         </Button>
       ) : (
         <>
@@ -436,7 +488,7 @@ export function PurchaseFlow({
               <label className="grid gap-1">
                 <span className="flex items-center gap-2">
                   <CreditCard size={17} />
-                  Saved demo card
+                  Saved card
                 </span>
                 <NativeSelect
                   className={field}
@@ -444,7 +496,7 @@ export function PurchaseFlow({
                   disabled={busy || uncertain}
                   onChange={(e) => setCardId(e.target.value)}
                 >
-                  {account.cards.map((c) => (
+                  {account?.cards.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.label} •••• {c.last4}
                     </option>
@@ -452,7 +504,7 @@ export function PurchaseFlow({
                 </NativeSelect>
               </label>
               <details>
-                <summary>Demo payment controls</summary>
+                <summary>Payment testing</summary>
                 <label className="grid gap-1">
                   Test payment result
                   <NativeSelect
@@ -487,12 +539,12 @@ export function PurchaseFlow({
             {busy ? (
               <>
                 <LoaderCircle className="spin" size={18} />
-                Processing demo payment…
+                Processing payment…
               </>
             ) : uncertain ? (
               "Recover payment receipt"
             ) : amounts.card ? (
-              "Pay " + money(amounts.card) + " by demo card"
+              "Pay " + money(amounts.card) + " by card"
             ) : (
               "Pay with credit"
             )}
@@ -516,7 +568,8 @@ export function PurchaseFlow({
         </>
       )}
       <p className="mt-3 text-center text-xs text-muted">
-        No real money moves. Reward credit is for future demo visits.
+        No real money moves in this checkout. Reward credit can be used on
+        future visits.
       </p>
     </Modal>
   );

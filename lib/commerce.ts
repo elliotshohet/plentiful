@@ -1,3 +1,4 @@
+import { prisma } from "./prisma";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { init, pool } from "./db";
@@ -93,6 +94,8 @@ export async function getAccount(id: string): Promise<MockAccount> {
     ).rows[0];
     return {
       id: a.id,
+      role: a.role,
+      merchantId: a.merchant_id,
       name: a.name,
       email: a.email,
       avatar: a.avatar,
@@ -115,7 +118,9 @@ export async function getAccount(id: string): Promise<MockAccount> {
 export async function listAccounts() {
   await init();
   return (
-    await pool.query("SELECT id,name,email,avatar FROM customers ORDER BY id")
+    await pool.query(
+      `SELECT id,name,email,avatar,role,merchant_id AS "merchantId" FROM customers ORDER BY id`,
+    )
   ).rows;
 }
 export async function patchAccount(id: string, raw: unknown) {
@@ -158,6 +163,12 @@ export async function patchAccount(id: string, raw: unknown) {
         preferences[key] = value;
       }
     }
+    // Keep email/name consistent with Better Auth in this same transaction.
+    if (a.auth_user_id)
+      await c.query(
+        'UPDATE auth_user SET email=$2,name=$3,"updatedAt"=NOW() WHERE id=$1',
+        [a.auth_user_id, email, name],
+      );
     // Narrow column update cannot replace payments or ledger entries.
     await c.query(
       "UPDATE customers SET name=$2,email=$3,avatar=$4,default_card=$5,preferences=$6 WHERE id=$1",
@@ -187,7 +198,13 @@ export async function createBill(raw: unknown) {
   if (!merchant || !item)
     throw new AppError(404, "OFFER_NOT_FOUND", "Offer not found.");
   return transaction(async (c) => {
-    await requireCustomer(c, customerId, true);
+    const identity = await requireCustomer(c, customerId, true);
+    if (identity.role !== "customer")
+      throw new AppError(
+        403,
+        "CUSTOMER_REQUIRED",
+        "Use a customer demo account to make purchases.",
+      );
     const existing = (
       await c.query("SELECT * FROM bills WHERE draft_key=$1", [draftKey])
     ).rows[0];
@@ -260,7 +277,13 @@ export async function checkout(
     scenario,
   });
   return transaction(async (c) => {
-    await requireCustomer(c, customerId, true);
+    const identity = await requireCustomer(c, customerId, true);
+    if (identity.role !== "customer")
+      throw new AppError(
+        403,
+        "CUSTOMER_REQUIRED",
+        "Use a customer demo account to make purchases.",
+      );
     const previous = (
       await c.query(
         "SELECT * FROM payment_attempts WHERE customer_id=$1 AND request_key=$2",
@@ -332,7 +355,7 @@ export async function checkout(
     if ((await mockDecision(amounts.card, scenario)) === "declined") {
       const response = {
         error:
-          "Demo card declined. Your credit is unchanged. Choose Approve payment and retry.",
+          "Card declined. Your credit is unchanged. Choose Approve payment and retry.",
         code: "DECLINED",
       };
       await c.query(
@@ -488,7 +511,13 @@ export async function adminData(
 
 export async function cancelDraft(customerId: string, billId: string) {
   return transaction(async (c) => {
-    await requireCustomer(c, customerId, true);
+    const identity = await requireCustomer(c, customerId, true);
+    if (identity.role !== "customer")
+      throw new AppError(
+        403,
+        "CUSTOMER_REQUIRED",
+        "Use a customer demo account to make purchases.",
+      );
     const bill = (
       await c.query(
         "SELECT * FROM bills WHERE id=$1 AND customer_id=$2 FOR UPDATE",
@@ -514,4 +543,30 @@ export async function cancelDraft(customerId: string, billId: string) {
       ]);
     return { ok: true };
   });
+}
+
+export async function getPurchase(
+  paymentId: string,
+  customerId: string,
+): Promise<Purchase> {
+  const p = await prisma.payment.findFirst({
+    where: { id: paymentId, bill: { customerId } },
+    include: { bill: true },
+  });
+  if (!p?.bill) throw new AppError(404, "ORDER_NOT_FOUND", "Order not found.");
+  return {
+    id: p.id,
+    billId: p.bill.id,
+    merchantId: p.bill.merchantId!,
+    merchant: p.bill.merchantName,
+    date: p.createdAt.toISOString(),
+    item: p.bill.itemName,
+    quantity: p.bill.quantity,
+    total: p.total,
+    card: p.card,
+    rewards: p.rewards,
+    earned: p.earned,
+    cardLabel: p.cardLabel,
+    currency: "USD",
+  };
 }

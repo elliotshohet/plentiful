@@ -1,9 +1,14 @@
-import { body, respond } from "@/lib/http";
+import { body, respond, text } from "@/lib/http";
+import { requireOwnAccount } from "@/lib/session";
 import { checkout } from "@/lib/commerce";
 export async function POST(request: Request) {
   let status = 200;
   const response = await respond(async () => {
-    const result = await checkout(await body(request));
+    const data = await body(request);
+    for (const field of ["customerId", "billId", "requestKey", "cardId"])
+      text(data[field], field);
+    await requireOwnAccount(request, text(data.customerId, "Account"));
+    const result = await checkout(data);
     status = result.status;
     return result.data;
   });

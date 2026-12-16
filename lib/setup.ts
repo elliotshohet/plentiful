@@ -99,10 +99,18 @@ export async function seed() {
     await c.query(
       "INSERT INTO customers (id,name,email,avatar) VALUES ('newcomer','Taylor Chen','taylor@example.test','🌻') ON CONFLICT(id) DO NOTHING",
     );
+    await c.query(
+      `INSERT INTO customers(id,name,email,avatar,role,merchant_id) VALUES
+      ('merchant-demo','Juniper Hair Co.','merchant@example.test','✂️','merchant','merchant-1'),
+      ('admin-demo','Plentiful Operations','admin@example.test','🛡️','admin',NULL)
+      ON CONFLICT(id) DO NOTHING`,
+    );
     for (const [id, amount] of [
       ["alex", 0],
       ["jordan", 3600],
       ["newcomer", 0],
+      ["merchant-demo", 0],
+      ["admin-demo", 0],
     ])
       await c.query(
         "INSERT INTO reward_ledger(customer_id,amount,kind) SELECT $1,$2,'opening' WHERE NOT EXISTS(SELECT 1 FROM reward_ledger WHERE customer_id=$1 AND kind='opening')",

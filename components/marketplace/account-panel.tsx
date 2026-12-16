@@ -1,7 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
+import { authClient } from "@/lib/auth-client";
 import {
   UserRound,
+  Store,
+  ShieldCheck,
   LogIn,
   LogOut,
   CreditCard,
@@ -16,7 +19,6 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import {
   accountBalance,
-  demoPassword,
   mockSessionKey,
   type MockAccount,
   type Purchase,
@@ -35,7 +37,11 @@ export function AccountPanel({
   onReceipt,
   page = false,
   onBill,
+  adminLogin = false,
+  initialEmail,
 }: {
+  adminLogin?: boolean;
+  initialEmail?: string;
   account: MockAccount | null;
   onChange: (a: MockAccount | null) => void;
   onClose: () => void;
@@ -49,8 +55,18 @@ export function AccountPanel({
     "Settings",
     "Wallet",
   ]);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState(
+    initialEmail ?? (adminLogin ? "admin@example.test" : "alex@example.test"),
+  );
+  const [code, setCode] = useState("00000");
+  const [identity, setIdentity] = useState(
+    adminLogin
+      ? "admin"
+      : initialEmail === "merchant@example.test"
+        ? "merchant"
+        : "user",
+  );
+  const [codeRequested, setCodeRequested] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [hasArchive, setHasArchive] = useState(false);
@@ -65,10 +81,16 @@ export function AccountPanel({
       const original = localStorage.getItem("plentiful-accounts-v2");
       if (!original)
         throw new Error("No earlier browser account archive was found.");
-      await api("/api/accounts/import", { method: "POST", body: original });
-      setChoices(await api<typeof choices>("/api/accounts"));
+      const imported = await api<{
+        imported: string[];
+        accounts: { name: string; email: string }[];
+      }>("/api/accounts/import", { method: "POST", body: original });
       setNotice(
-        "Archive imported as separate demo accounts. Choose an imported account below to sign in.",
+        "Imported accounts: " +
+          imported.accounts
+            .map((a) => a.name + " (" + a.email + ")")
+            .join(", ") +
+          ". Sign out and use an imported email to open that account.",
       );
       setError("");
     } catch (e) {
@@ -77,28 +99,11 @@ export function AccountPanel({
       setSaving(false);
     }
   }
-  const [choices, setChoices] = useState<
-    Pick<MockAccount, "id" | "name" | "email" | "avatar">[]
-  >([]);
   const [saving, setSaving] = useState(false);
   const [settingDraft, setSettingDraft] = useState(account?.preferences ?? {});
   useEffect(() => {
     setSettingDraft(account?.preferences ?? {});
   }, [account?.id, account?.preferences]);
-  useEffect(() => {
-    api<typeof choices>("/api/accounts")
-      .then(setChoices)
-      .catch((e) => setError(e.message));
-  }, []);
-  useEffect(() => {
-    if (account) return;
-    const persona = new URLSearchParams(location.search).get("persona");
-    const choice = choices.find((c) => c.id === persona);
-    if (choice) {
-      setEmail(choice.email);
-      setPassword(demoPassword);
-    }
-  }, [choices, account?.id]);
   async function update(
     patch: Partial<
       Pick<
@@ -131,8 +136,20 @@ export function AccountPanel({
   return (
     <AccountFrame
       page={page}
-      title={account ? "Your Plentiful account" : "Sign in to the demo"}
-      description="Fictional accounts and cards. All payments are simulated. Account and financial records are saved in PostgreSQL."
+      title={
+        account
+          ? "Your Plentiful account"
+          : adminLogin
+            ? "Admin sign in"
+            : "Welcome to Plentiful"
+      }
+      description={
+        adminLogin
+          ? "Sign in to manage marketplace activity and payments."
+          : account
+            ? "Your purchases, rewards, and account details, all in one place."
+            : "Sign in to use your rewards and complete your purchase."
+      }
       onClose={onClose}
     >
       {!account ? (
@@ -142,11 +159,36 @@ export function AccountPanel({
             e.preventDefault();
             setSaving(true);
             try {
-              const found = await api<MockAccount>("/api/accounts", {
-                method: "POST",
-                body: JSON.stringify({ email, password }),
-              });
-              onChange(found);
+              if (!codeRequested) {
+                const response = await authClient.emailOtp.sendVerificationOtp({
+                  email: email.trim().toLowerCase(),
+                  type: "sign-in",
+                });
+                if (response.error)
+                  throw new Error(
+                    response.error.message ??
+                      "Could not prepare a sign-in code. Retry.",
+                  );
+                setCodeRequested(true);
+                setCode("00000");
+              } else {
+                const response = await authClient.signIn.emailOtp({
+                  email: email.trim().toLowerCase(),
+                  otp: code,
+                });
+                if (response.error)
+                  throw new Error(
+                    response.error.message ??
+                      "That code is invalid or expired. Try again.",
+                  );
+                invalidateAccount();
+                const result = await api<{ account: MockAccount | null }>(
+                  "/api/session",
+                );
+                if (!result.account)
+                  throw new Error("Your session could not be loaded. Retry.");
+                onChange(result.account);
+              }
               setError("");
             } catch (e) {
               setError((e as Error).message);
@@ -155,67 +197,125 @@ export function AccountPanel({
             }
           }}
         >
-          {hasArchive && (
-            <div className="rounded-lg bg-tint p-3 text-sm">
-              <p>
-                Earlier browser-only demo accounts were found. Import them as
-                separate accounts to preserve their orders and credit without
-                combining balances.
+          <div
+            role="group"
+            aria-label="Choose account"
+            className="grid grid-cols-3 gap-2"
+          >
+            {[
+              {
+                id: "user",
+                label: "User",
+                email: "alex@example.test",
+                icon: UserRound,
+              },
+              {
+                id: "merchant",
+                label: "Merchant",
+                email: "merchant@example.test",
+                icon: Store,
+              },
+              {
+                id: "admin",
+                label: "Admin",
+                email: "admin@example.test",
+                icon: ShieldCheck,
+              },
+            ].map(({ id, label, email: address, icon: Icon }) => (
+              <Button
+                type="button"
+                key={id}
+                aria-pressed={identity === id}
+                className={
+                  "flex-col border px-2 py-3 " +
+                  (identity === id
+                    ? "border-accent bg-tint text-accent"
+                    : "border-edge")
+                }
+                disabled={saving}
+                onClick={() => {
+                  setIdentity(id);
+                  setEmail(address);
+                  setCode("00000");
+                  setCodeRequested(false);
+                  setError("");
+                }}
+              >
+                <Icon size={18} aria-hidden="true" />
+                {label}
+              </Button>
+            ))}
+          </div>
+          {!codeRequested ? (
+            <label className="grid gap-1">
+              Email address
+              <Input
+                type="email"
+                autoComplete="email"
+                required
+                className={field}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </label>
+          ) : (
+            <>
+              <p className="text-sm text-muted">
+                Continue as <strong className="break-all">{email}</strong>.
+              </p>
+              <label className="grid gap-1">
+                Verification code
+                <Input
+                  autoFocus
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]{5}"
+                  maxLength={5}
+                  required
+                  className={field + " tracking-[.35em] text-center text-xl"}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+                />
+              </label>
+              <p role="status" className="rounded-lg bg-tint p-3 text-sm">
+                Use <strong className="font-mono">00000</strong> to continue. No
+                email is sent.
               </p>
               <Button
                 type="button"
                 disabled={saving}
-                onClick={() => void importArchive()}
-              >
-                Import earlier demo accounts
-              </Button>
-            </div>
-          )}
-          <div className="grid grid-cols-2 gap-2">
-            {choices.map((a) => (
-              <Button
-                key={a.id}
-                className="offer-option"
                 onClick={() => {
-                  setEmail(a.email);
-                  setPassword(demoPassword);
+                  setCodeRequested(false);
+                  setCode("00000");
+                  setError("");
                 }}
-                type="button"
               >
-                {a.avatar} {a.name}
+                Change email or request a new code
               </Button>
-            ))}
-          </div>
-          <label className="grid gap-1">
-            Demo email
-            <Input
-              type="email"
-              required
-              className={field}
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </label>
-          <label className="grid gap-1">
-            Demo password
-            <Input
-              type="password"
-              required
-              className={field}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </label>
-          <p className="text-xs text-muted">
-            Password for both accounts: plentiful-demo
-          </p>
+            </>
+          )}
           <Button disabled={saving} className="market-primary" type="submit">
             <LogIn size={17} />
-            Sign in
+            {saving
+              ? "Please wait…"
+              : codeRequested
+                ? "Verify & continue"
+                : "Continue with email"}
           </Button>
         </form>
       ) : (
         <>
+          {hasArchive && (
+            <div className="mb-4 rounded-lg bg-tint p-3 text-sm">
+              <p>
+                Saved accounts from an earlier version can be imported without
+                combining reward balances.
+              </p>
+              <Button disabled={saving} onClick={() => void importArchive()}>
+                Import saved accounts
+              </Button>
+            </div>
+          )}
           <nav className="mb-4 flex flex-wrap gap-2">
             {[
               { name: "Wallet", icon: Wallet },
@@ -296,7 +396,7 @@ export function AccountPanel({
                 </NativeSelect>
               </label>
               <p className="text-xs text-muted">
-                Use the updated email for your next demo sign-in.
+                Use the updated email for your next sign-in.
               </p>
               <Button
                 type="submit"
@@ -315,18 +415,18 @@ export function AccountPanel({
                   {money(accountBalance(account))}
                 </strong>
                 <p className="mt-2 text-sm">
-                  Earn 30% on card-funded purchases. Use credit across all demo
-                  stores.
+                  Earn 30% on card-funded purchases. Use credit across
+                  participating stores.
                 </p>
               </div>
               <label className="grid gap-2">
                 <span className="flex items-center gap-2">
                   <CreditCard size={17} />
-                  Default demo card
+                  Default card
                 </span>
                 <NativeSelect
                   disabled={saving}
-                  aria-label="Default demo card"
+                  aria-label="Default card"
                   className={field}
                   value={account.defaultCard}
                   onChange={(e) => update({ defaultCard: e.target.value })}
@@ -339,7 +439,7 @@ export function AccountPanel({
                 </NativeSelect>
               </label>
               <p className="text-xs text-muted">
-                Both saved cards are fictional. No card details are collected.
+                Choose the saved card to use at checkout.
               </p>
               <p className="text-sm">
                 Opening credit {money(account.openingCredit)} · Earned{" "}
@@ -371,7 +471,7 @@ export function AccountPanel({
             <section className="grid gap-4">
               <h2 className="text-xl font-semibold">Account settings</h2>
               <p className="text-sm text-muted">
-                Preferences are saved for this demo account.
+                Keep your account preferences up to date.
               </p>
               <label className="flex min-h-11 items-center gap-3 rounded-lg border border-edge p-3">
                 <Input
@@ -405,7 +505,7 @@ export function AccountPanel({
                     });
                   }}
                 />
-                Local shop updates (demo preference)
+                Local shop updates
               </label>
               <p className="text-xs text-muted">
                 No messages are sent. Signing out keeps your saved orders and

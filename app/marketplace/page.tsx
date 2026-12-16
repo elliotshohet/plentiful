@@ -1,10 +1,12 @@
 "use client";
+import { WorkspaceGate } from "@/components/ui/workspace-gate";
 
 import { SiteHeader } from "@/components/ui/site-header";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
+  ArrowDown,
   ArrowUpRight,
   MapPin,
   Search,
@@ -23,6 +25,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { mockMerchants } from "@/lib/mock-catalog";
+import {
+  storefrontDetails,
+  storefrontMerchants,
+} from "@/lib/storefront-catalog";
 import { AccountPanel } from "@/components/marketplace/account-panel";
 import { PurchaseFlow, Receipt } from "@/components/marketplace/purchase-flow";
 import { accountBalance, mockSessionKey, type Purchase } from "@/lib/contracts";
@@ -39,22 +45,8 @@ const categories = [
   { name: "Fitness", icon: Dumbbell },
   { name: "Experiences", icon: Palette },
 ];
-const neighborhoods = [
-  "Silver Lake",
-  "Los Feliz",
-  "Echo Park",
-  "Koreatown",
-  "Highland Park",
-];
-const descriptions: Record<string, string> = {
-  Beauty: "A fresh look, a little time for you.",
-  Wellness: "Slow down. You’re in good hands.",
-  Fitness: "Find your movement, find your people.",
-  Experiences: "Try something new around the corner.",
-  "Food & drink": "Your next neighborhood favorite.",
-};
 type Merchant = (typeof mockMerchants)[number];
-export default function Marketplace() {
+function MarketplaceContent() {
   const router = useRouter();
   const [category, setCategory] = useState("All places");
   const [query, setQuery] = useState("");
@@ -73,7 +65,7 @@ export default function Marketplace() {
         );
     } catch {}
   }, [account?.id]);
-  const merchants = mockMerchants.filter(
+  const merchants = storefrontMerchants.filter(
     (m) =>
       (category === "All places" || category === m.category) &&
       [m.name, ...m.items.map((i) => i.name)]
@@ -83,25 +75,24 @@ export default function Marketplace() {
   );
   function openMerchant(merchant: Merchant) {
     setSelected(merchant);
-    if (!account) setAccountOpen(true);
   }
   return (
     <div className="new-market">
       <SiteHeader>
-        <div className="flex items-center gap-2">
-          <Button
-            className="wallet-button"
-            onClick={() => router.push("/account")}
-          >
-            <Wallet size={17} />
-            <span>
-              {account
-                ? account.avatar + " " + account.name.split(" ")[0] + " · "
-                : "Sign in · Sample credit "}
-              {dollars(balance)}
-            </span>
-          </Button>
-        </div>
+        {account && (
+          <div className="flex items-center gap-2">
+            <Button
+              className="wallet-button"
+              onClick={() => router.push("/account")}
+            >
+              <Wallet size={17} />
+              <span>
+                {account.avatar + " " + account.name.split(" ")[0] + " · "}
+                {dollars(balance)}
+              </span>
+            </Button>
+          </div>
+        )}
       </SiteHeader>
       <main id="main-content" tabIndex={-1} className="market-main">
         {accountError && (
@@ -110,73 +101,83 @@ export default function Marketplace() {
             <Button onClick={() => void refresh()}>Retry account load</Button>
           </p>
         )}
-        <section className="market-hero">
+        <section className="market-hero product-hero">
           <div className="hero-copy">
             <span className="neighborhood-label">
-              <MapPin size={14} /> Made for Los Angeles
+              <MapPin size={15} /> Your neighborhood, more rewarding
             </span>
             <h1>
-              Your local favorites.
+              Shop local.
               <br />
-              <em>A little more rewarding.</em>
+              <em>Get 30% back.</em>
             </h1>
             <p>
-              Good coffee. A fresh cut. Your favorite class.
-              <br className="hidden sm:block" /> Get 30% back in credit when you
-              pay by card.
+              Find your next coffee, haircut, or favorite class in Los Angeles.
+              Pay by card, earn reward credit, and spend it at any participating
+              store.
             </p>
-            <Button asChild className="market-primary">
-              <a href="#places">
-                Find your next favorite <ArrowRight size={18} />
-              </a>
-            </Button>
-            <div className="hero-proof">
-              <span className="proof-icons">
-                <Coffee />
-                <Scissors />
-                <Dumbbell />
-              </span>
-              <span>20 independent places. One rewarding neighborhood.</span>
+            <div className="hero-actions">
+              <Button asChild className="market-primary">
+                <a href="#places">
+                  Explore local stores <ArrowRight size={18} />
+                </a>
+              </Button>
+              <Button asChild className="hero-secondary">
+                <a href="#how-it-works">
+                  How rewards work <ArrowUpRight size={17} />
+                </a>
+              </Button>
             </div>
+            <p className="hero-terms">
+              30% back on the card-funded amount. Credit used at checkout
+              doesn’t earn additional rewards.
+            </p>
           </div>
           <div
-            className="hero-scene"
-            aria-label="Examples of local shopping and cashback"
+            className="rewards-story"
+            aria-label="Example: a $78 card payment earns $23.40 to use at another store"
           >
-            <div className="scene-orbit" />
-            <div className="scene-card scene-coffee">
-              <Coffee size={40} />
-              <span>DAYBREAK COFFEE</span>
-              <strong>
-                Your morning,
-                <br />
-                made better.
-              </strong>
-              <div>
-                House blend beans <b>$18.50</b>
-              </div>
+            <div className="rewards-story-heading">
+              <span>One neighborhood. Rewards that go further.</span>
+              <span className="story-example">Example</span>
             </div>
-            <div className="scene-card scene-studio">
-              <Scissors size={30} />
-              <span>JUNIPER HAIR CO.</span>
-              <strong>A fresh start.</strong>
-              <div>
-                Cut & blowout <b>$78.00</b>
-              </div>
-            </div>
-            <div className="scene-reward">
-              <span className="reward-star">
-                <Sparkles size={24} />
+            <div className="story-purchase">
+              <span className="story-icon">
+                <Scissors size={23} />
               </span>
               <div>
-                <small>A little something back</small>
-                <strong>+$23.40 reward credit</strong>
+                <strong>Juniper Hair Co.</strong>
+                <p>A fresh cut, a little something back.</p>
               </div>
-              <Check size={18} />
+              <strong>$78.00</strong>
             </div>
-            <span className="scene-caption">
-              Discover local. Shop happy. Repeat.
-            </span>
+            <div className="story-earned">
+              <div>
+                <Sparkles size={20} />
+                <span>You earn in reward credit</span>
+              </div>
+              <strong>+$23.40</strong>
+            </div>
+            <div className="story-connector">
+              <span />
+              <ArrowDown size={18} />
+              <span />
+            </div>
+            <div className="story-next">
+              <span className="story-icon">
+                <Coffee size={23} />
+              </span>
+              <div>
+                <small>YOUR NEXT LOCAL FAVORITE</small>
+                <strong>Daybreak Coffee</strong>
+                <p>Use your credit for an $18 coffee tasting.</p>
+              </div>
+              <Check size={20} />
+            </div>
+            <div className="story-footer">
+              <Wallet size={16} />
+              <span>Earn here. Spend around the corner.</span>
+            </div>
           </div>
         </section>
         <section id="how-it-works" className="market-benefits">
@@ -194,7 +195,7 @@ export default function Marketplace() {
             {
               icon: Wallet,
               title: "Spend it around the corner",
-              text: "Use credit at any participating demo merchant.",
+              text: "Use your credit across participating local stores.",
             },
           ].map(({ icon: Icon, title, text }) => (
             <div key={title}>
@@ -214,8 +215,8 @@ export default function Marketplace() {
               <p className="market-kicker">GO ON, MAKE IT A LOCAL DAY</p>
               <h2>Good places, right around you.</h2>
               <p>
-                Fictional neighborhood businesses. Real possibilities for your
-                next day out.
+                Ten neighborhood favorites, from your morning coffee to your
+                next creative afternoon.
               </p>
             </div>
             <label className="market-search">
@@ -251,7 +252,7 @@ export default function Marketplace() {
           </div>
           <div className="store-grid">
             {merchants.map((m) => {
-              const index = mockMerchants.indexOf(m);
+              const details = storefrontDetails[m.id];
               const Icon =
                 categories.find((c) => c.name === m.category)?.icon ??
                 ShoppingBag;
@@ -269,28 +270,37 @@ export default function Marketplace() {
                         <Sparkles size={12} />
                         30% back
                       </span>
-                      <Icon className="store-illustration" strokeWidth={1} />
-                      <span className="store-art-name">{m.name}</span>
+                      {details.image ? (
+                        <img
+                          src={details.image}
+                          alt={m.name + " in " + details.neighborhood}
+                          width={640}
+                          height={420}
+                          className="store-photo"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <>
+                          <Icon
+                            className="store-illustration"
+                            strokeWidth={1}
+                          />
+                          <span className="store-art-name">{m.name}</span>
+                        </>
+                      )}
                       <span className="store-open-arrow">
                         <ArrowUpRight size={18} />
                       </span>
                     </div>
                     <div className="store-info">
-                      <div className="store-category">
-                        {m.category}
-                        <span>
-                          ★ {(4.6 + (index % 4) / 10).toFixed(1)}{" "}
-                          <small>({32 + index * 7})</small>
-                        </span>
-                      </div>
+                      <div className="store-category">{m.category}</div>
                       <h3>{m.name}</h3>
-                      <p>{descriptions[m.category]}</p>
+                      <p>{details.description}</p>
                       <div className="store-location">
                         <MapPin size={12} />
-                        {neighborhoods[index % 5]}
-                        <span>·</span>
-                        {(0.3 + (index % 7) * 0.4).toFixed(1)} mi
+                        {details.neighborhood}
                       </div>
+                      <p className="store-address">{details.address}</p>
                       <div className="store-offer">
                         <span>{m.items[0].name}</span>
                         <strong>{dollars(m.items[0].cents)}</strong>
@@ -314,21 +324,18 @@ export default function Marketplace() {
         <footer className="market-footer">
           <Wordmark className="w-[125px]" />
           <p>More local. More to love.</p>
-          <span>
-            Prototype · Fictional merchants and reviews ·{" "}
-            <a href="/admin" className="underline underline-offset-4">
-              Admin dashboard
-            </a>
-          </span>
+          <span>© Plentiful Technologies · Los Angeles</span>
         </footer>
       </main>
       {accountOpen && (
         <AccountPanel
           account={account}
-          onChange={changeAccount}
+          onChange={(next) => {
+            void changeAccount(next);
+            if (next) setAccountOpen(false);
+          }}
           onClose={() => {
             setAccountOpen(false);
-            if (!account) setSelected(null);
           }}
           onReceipt={(p) => {
             setReceipt(p);
@@ -336,9 +343,11 @@ export default function Marketplace() {
           }}
         />
       )}
-      {!accountOpen && selected && account && (
+      {selected && (
         <PurchaseFlow
-          key={account.id + "-" + selected.id}
+          key={selected.id}
+          hidden={accountOpen}
+          onSignIn={() => setAccountOpen(true)}
           merchant={selected}
           account={account}
           onAccount={(next) => {
@@ -348,8 +357,8 @@ export default function Marketplace() {
           onClose={() => setSelected(null)}
           onComplete={(p) => {
             setSelected(null);
-            if (localStorage.getItem(mockSessionKey) === account.id)
-              setReceipt(p);
+            if (account && localStorage.getItem(mockSessionKey) === account.id)
+              router.push("/orders/" + p.id);
           }}
         />
       )}
@@ -357,5 +366,13 @@ export default function Marketplace() {
         <Receipt purchase={receipt} onClose={() => setReceipt(null)} />
       )}
     </div>
+  );
+}
+
+export default function Marketplace() {
+  return (
+    <WorkspaceGate role="customer" allowGuest>
+      <MarketplaceContent />
+    </WorkspaceGate>
   );
 }

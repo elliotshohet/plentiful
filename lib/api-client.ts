@@ -8,7 +8,12 @@ export class ApiError extends Error {
     super(message);
   }
   get definitive() {
-    return this.status >= 400 && this.status < 500 && this.code !== "PROTOCOL";
+    return (
+      this.status >= 400 &&
+      this.status < 500 &&
+      this.status !== 401 &&
+      this.code !== "PROTOCOL"
+    );
   }
 }
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {

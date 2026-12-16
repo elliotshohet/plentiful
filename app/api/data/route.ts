@@ -1,6 +1,6 @@
 import { respond } from "@/lib/http";
+import { requireIdentity } from "@/lib/session";
 import { getAccount } from "@/lib/commerce";
-export const dynamic = "force-dynamic";
-export async function GET() {
-  return respond(() => getAccount("alex"));
+export async function GET(request: Request) {
+  return respond(async () => getAccount((await requireIdentity(request)).id));
 }

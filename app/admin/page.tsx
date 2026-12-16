@@ -1,4 +1,5 @@
 "use client";
+import { WorkspaceGate } from "@/components/ui/workspace-gate";
 import { SiteHeader } from "@/components/ui/site-header";
 import { RecordBrowser } from "@/components/ui/record-browser";
 import { useQueryState } from "@/lib/use-query-state";
@@ -35,7 +36,7 @@ const tabs = [
 type Tab = (typeof tabs)[number]["name"];
 const stamp = (date: string) => new Date(date).toLocaleString();
 const panel = "border border-edge bg-surface p-5";
-export default function Admin() {
+function AdminContent() {
   const [data, setData] = useState<AdminData | null>(null);
   const [tab, setTab] = useQueryState(
     "section",
@@ -127,7 +128,7 @@ export default function Admin() {
             <p className="market-kicker">PLENTIFUL OPERATIONS</p>
             <h1 className="text-3xl font-semibold">Admin dashboard</h1>
             <p className="mt-2 text-sm text-muted">
-              Demo workspace · Marketplace activity and accounting oversight
+              Marketplace activity and accounting oversight
             </p>
           </div>
           <Button
@@ -139,10 +140,7 @@ export default function Admin() {
             {busy ? "Refreshing…" : "Refresh data"}
           </Button>
         </div>
-        <p className="mb-5 rounded-lg border border-edge bg-tint p-3 text-sm">
-          Mock admin access. This dashboard displays fictional accounts and
-          simulated payments from PostgreSQL.
-        </p>
+
         {error && (
           <p
             role="alert"
@@ -196,7 +194,7 @@ export default function Admin() {
                     {
                       label: "Card funded",
                       value: money(data.totals.card),
-                      detail: "Simulated saved cards",
+                      detail: "Saved card payments",
                       icon: CreditCard,
                     },
                     {
@@ -430,5 +428,13 @@ function Empty({ text }: { text: string }) {
     <Card className={panel}>
       <p className="text-sm text-muted">{text}</p>
     </Card>
+  );
+}
+
+export default function Admin() {
+  return (
+    <WorkspaceGate role="admin">
+      <AdminContent />
+    </WorkspaceGate>
   );
 }

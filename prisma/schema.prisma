@@ -1,0 +1,147 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id            String    @id
+  name          String
+  email         String    @unique
+  emailVerified Boolean   @default(false)
+  image         String?
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(3)
+  sessions      Session[]
+  accounts      Account[]
+  customer      Customer?
+
+  @@map("auth_user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime @db.Timestamptz(3)
+  token     String   @unique
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("auth_session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime? @db.Timestamptz(3)
+  refreshTokenExpiresAt DateTime? @db.Timestamptz(3)
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("auth_account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([identifier])
+  @@map("auth_verification")
+}
+
+model Customer {
+  id          String         @id
+  name        String
+  email       String?
+  avatar      String         @default("🌿")
+  defaultCard String         @default("everyday") @map("default_card")
+  preferences Json           @default("{}")
+  role        String         @default("customer")
+  merchantId  String?        @map("merchant_id")
+  authUserId  String?        @unique @map("auth_user_id")
+  user        User?          @relation(fields: [authUserId], references: [id])
+  store       Merchant?      @relation(fields: [merchantId], references: [id])
+  bills       Bill[]
+  ledger      RewardLedger[]
+
+  @@map("customers")
+}
+
+model RewardLedger {
+  id         BigInt    @id @default(autoincrement())
+  customerId String?   @map("customer_id")
+  paymentId  String?   @map("payment_id")
+  amount     Int
+  kind       String
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  customer   Customer? @relation(fields: [customerId], references: [id])
+  payment    Payment?  @relation(fields: [paymentId], references: [id])
+
+  @@map("reward_ledger")
+}
+
+model Merchant {
+  id        String     @id
+  name      String
+  category  String
+  bills     Bill[]
+  customers Customer[]
+
+  @@map("merchants")
+}
+
+model Bill {
+  id           String    @id
+  customerId   String?   @map("customer_id")
+  merchantId   String?   @map("merchant_id")
+  total        Int
+  status       String    @default("pending")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  itemName     String    @default("Merchant visit") @map("item_name")
+  quantity     Int       @default(1)
+  unitPrice    Int?      @map("unit_price")
+  draftKey     String?   @unique @map("draft_key")
+  merchantName String    @map("merchant_name")
+  currency     String    @default("USD")
+  expiresAt    DateTime? @map("expires_at") @db.Timestamptz(6)
+  customer     Customer? @relation(fields: [customerId], references: [id])
+  merchant     Merchant? @relation(fields: [merchantId], references: [id])
+  payment      Payment?
+
+  @@map("bills")
+}
+
+model Payment {
+  id        String         @id
+  billId    String?        @unique @map("bill_id")
+  card      Int
+  rewards   Int
+  earned    Int
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  cardLabel String         @default("Everyday demo card •••• 4242") @map("card_label")
+  total     Int
+  bill      Bill?          @relation(fields: [billId], references: [id])
+  ledger    RewardLedger[]
+
+  @@map("payments")
+}
