@@ -2,6 +2,8 @@
 
 A light-only Next.js marketplace featuring ten curated Los Angeles stores, email-code sign-in, customer rewards/wallet/profile, checkout, persistent orders, merchant confirmations, and read-only operations. All money and payment outcomes are simulated. Existing merchants and financial history are preserved.
 
+**[Open the live demo](https://plentiful.vercel.app)** · Hosted on Vercel with a separate Neon PostgreSQL database. Sign in with any valid email and the prefilled `00000` code; all funds remain simulated.
+
 [Quick start](#quick-start) · [Demo walkthrough](#a-five-minute-demo) · [Screenshots](#screenshots) · [Architecture](#architecture-and-data-model) · [Verification](#verification) · [Troubleshooting](#troubleshooting)
 
 ![Plentiful storefront with local stores and a clear 30% reward-credit example](docs/screenshots/01-marketplace.png)
@@ -270,6 +272,8 @@ Tests create and drop their own PostgreSQL databases; the test role needs CREATE
 
 ## Vercel hosting
 
+Production is live at [plentiful.vercel.app](https://plentiful.vercel.app), deployed from `master` on Node.js 24 with the free Neon database `plentiful-db` in `iad1`. The hosted database was migrated, seeded, and reconciled separately; local data was not uploaded or changed.
+
 See [the Vercel deployment guide](docs/vercel-deployment.md) for hosted PostgreSQL, environment variables, migration and verification steps. The app derives its HTTPS auth origin from Vercel's production/deployment metadata when BETTER_AUTH_URL is omitted, requires a unique hosted auth secret, and rejects a localhost database in Vercel. Local defaults remain unchanged. A hosted database is independent of the existing local database; seeding must never overwrite financial records.
 
 ## Troubleshooting
@@ -308,3 +312,5 @@ OpenAI Codex assisted design, implementation, documentation and tests; dependenc
 Latest local verification (December 16, 2026): clean lockfile install, Prisma generation, production build, 6 unit tests, 28 isolated PostgreSQL integration tests, 19 Chromium browser tests, TypeScript, and formatting passed. The local database was backed up before migration 004; all original payment rows and per-account reward balances matched afterwards, and read-only reconciliation reported no issues.
 
 Public navigation includes About, FAQ, and Support on desktop and mobile, with a single Sign in action. Support provides order/wallet/merchant help shortcuts; it does not send messages or claim live support.
+
+Live verification on December 16, 2026 passed public readiness, 00000 email sign-in, card-funded reward earning, unchanged balance after decline, approved retry, exact receipt replay, full reward funding, persistent order reload/phone layout, assigned-merchant confirmation, and admin reconciliation. Three simulated verification purchases belong to hostingcheck20261216@example.test; the named customer seed balances were preserved.

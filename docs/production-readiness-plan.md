@@ -299,3 +299,10 @@ Sign-in now opens only as a Radix modal. The shared header button opens it witho
 Hosted configuration now derives exact HTTPS auth origins from Vercel production/deployment metadata, requires a unique hosted session secret and hosted PostgreSQL URL, and rejects accidental localhost configuration in Vercel. Both hosted database pools are capped at two connections per instance. Local defaults and the fixed-code/no-real-funds demonstration behavior remain unchanged. Deployment instructions are in docs/vercel-deployment.md; .vercel/ is ignored to keep project/env files out of Git.
 
 Preparation verification passed: 9 unit tests, 28 PostgreSQL integration tests, 19 Chromium browser tests, production build, types and formatting. Actual cloud provisioning/deployment remains pending Vercel account authentication; no live deployment URL or hosted-browser verification is claimed by this entry.
+
+
+## Verified Vercel deployment — December 16, 2026
+
+Production is live at https://plentiful.vercel.app under eshohet/plentiful, deployed from GitHub master on Node.js 24. A dedicated Neon Free database in iad1 was created, migrated, seeded and reconciled without altering the local database or other projects. A private session secret is configured in Vercel; no credentials are committed.
+
+Actual live browser checks passed email sign-in with 00000, card-funded rewards, decline rollback, mixed retry, exact receipt replay, full reward funding, order reload/mobile layout, merchant confirmation and admin reconciliation. Three simulated purchases are isolated to a fictional hosting-verification customer; original named demo balances are preserved. The earlier deployment-pending entry is superseded by this verified result. Hosting does not change the mock-code/no-real-funds boundary or imply real email ownership verification.

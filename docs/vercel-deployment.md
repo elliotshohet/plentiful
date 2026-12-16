@@ -1,5 +1,17 @@
 # Hosting Plentiful on Vercel
 
+## Active deployment
+
+- Live application: https://plentiful.vercel.app
+- Project: eshohet/plentiful, linked to elliotshohet/plentiful on GitHub
+- Production branch: master; pushing it triggers Vercel deployment
+- Runtime: Node.js 24; install with npm ci, build with npm run build
+- Database: a dedicated Neon Free resource, plentiful-db, in iad1
+- Schema: migrations 000–004 applied with the existing additive SQL runner, then idempotent sample seeding and read-only reconciliation
+- Session secret: generated privately and stored only in Vercel production settings
+
+Verified live on December 16, 2026: public storefront/readiness, email-code login, card payment and earned rewards, decline and retry, original receipt replay, credit-only payment, order reload/mobile layout, assigned merchant confirmation, and admin reconciliation. The verification customer hostingcheck20261216@example.test owns three simulated purchases; the named customer seed balances remain unchanged. No local purchases, balances, or archives were uploaded. Preview environments have no production database connection and need their own database/secret before use.
+
 ## Required resources
 
 - A Vercel account/project with access to this repository.
