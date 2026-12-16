@@ -61,3 +61,5 @@ Customer navigation includes /orders. A checkout sign-in modal verifies email on
 Guest offer browsing reuses PurchaseFlow: show sign-in only at Continue to checkout, keep service and quantity state while the email modal is open, and reveal account reward controls on return. Do not create a bill or payment before a session exists.
 
 Documentation screenshots live in docs/screenshots/. Regenerate with npm run docs:screenshots after building. The capture script must use its own plentiful_docs_* database and server, never make sample purchases against application data. Keep README screenshot links and the capture index in sync.
+
+For Vercel, use lib/server-config.ts to resolve database/auth settings. Hosted deployments require a remote PostgreSQL URL and a unique session secret; never upload the localhost .env.local or commit .vercel/. SQL migrations and idempotent seeding run separately against the intended hosted database, never inside request handlers. See docs/vercel-deployment.md. Do not report a live deployment until its HTTPS health, sign-in and purchase flow have actually been verified.

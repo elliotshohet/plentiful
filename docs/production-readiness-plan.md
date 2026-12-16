@@ -293,3 +293,9 @@ Public About, FAQ, and Contact links lead to matching pages on desktop and mobil
 ## Modal-only sign-in shortcuts
 
 Sign-in now opens only as a Radix modal. The shared header button opens it without navigating away; guest protected routes return to the storefront with the matching modal and a safe return path. The requested User, Merchant, and Admin buttons prefill their existing account emails without changing server-assigned roles. The verification input starts at 00000, including after requesting a new challenge. Verification still requires an explicit action and uses Better Auth; no email delivery or authentication bypass was added. Checkout's own modal continues to retain service/quantity and returns to the same purchase. Earlier requirements hiding the admin account choice are superseded by the explicit request for the Admin button; admin remains absent from header navigation.
+
+## Vercel deployment preparation
+
+Hosted configuration now derives exact HTTPS auth origins from Vercel production/deployment metadata, requires a unique hosted session secret and hosted PostgreSQL URL, and rejects accidental localhost configuration in Vercel. Both hosted database pools are capped at two connections per instance. Local defaults and the fixed-code/no-real-funds demonstration behavior remain unchanged. Deployment instructions are in docs/vercel-deployment.md; .vercel/ is ignored to keep project/env files out of Git.
+
+Preparation verification passed: 9 unit tests, 28 PostgreSQL integration tests, 19 Chromium browser tests, production build, types and formatting. Actual cloud provisioning/deployment remains pending Vercel account authentication; no live deployment URL or hosted-browser verification is claimed by this entry.

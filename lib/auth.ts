@@ -2,14 +2,11 @@ import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { emailOTP } from "better-auth/plugins";
 import { prisma } from "./prisma";
-const baseURL = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
+import { authConfiguration } from "./server-config";
+const configuration = authConfiguration();
 export const auth = betterAuth({
   appName: "Plentiful",
-  baseURL,
-  secret:
-    process.env.BETTER_AUTH_SECRET ??
-    "plentiful-local-assessment-only-not-a-production-secret",
-  trustedOrigins: [baseURL, "http://localhost:3000", "http://127.0.0.1:3000"],
+  ...configuration,
   database: prismaAdapter(prisma, { provider: "postgresql" }),
   rateLimit: {
     enabled: true,

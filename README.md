@@ -268,6 +268,10 @@ Tests create and drop their own PostgreSQL databases; the test role needs CREATE
 
 `db:restore-check` uses Docker's PostgreSQL 17 tools (Linux host networking) to dump a consistent read-only source snapshot, restore to a separate disposable database, compare accounting/counts/balances, then remove only its temporary database/files. It is a rehearsal, not a retained backup schedule. Runtime roles now need DML on auth tables, including session/verification deletion, in addition to financial DML; they still need no DDL privileges.
 
+## Vercel hosting
+
+See [the Vercel deployment guide](docs/vercel-deployment.md) for hosted PostgreSQL, environment variables, migration and verification steps. The app derives its HTTPS auth origin from Vercel's production/deployment metadata when BETTER_AUTH_URL is omitted, requires a unique hosted auth secret, and rejects a localhost database in Vercel. Local defaults remain unchanged. A hosted database is independent of the existing local database; seeding must never overwrite financial records.
+
 ## Troubleshooting
 
 | Symptom                                  | What to check                                                                                                               |
@@ -297,7 +301,7 @@ Tests create and drop their own PostgreSQL databases; the test role needs CREATE
 
 Next.js, TypeScript, React, PostgreSQL, Tailwind v4, shared shadcn-style controls, Radix Dialog, Lucide, locally bundled Outfit, and the official Plentiful wordmark remain. Better Auth 1.7 with its Prisma 7 PostgreSQL adapter supplies the requested session/OTP framework. Sources used: [Better Auth email OTP](https://better-auth.com/docs/plugins/email-otp), [Next.js integration](https://better-auth.com/docs/integrations/next), and [Prisma adapter](https://better-auth.com/docs/adapters/prisma). Code verification uses actual PostgreSQL/Chromium, not library claims alone.
 
-This remains a local prototype with a publicly known fixed code and mocked funds. Real email ownership verification, processor integration, POS/booking, merchant bank settlement, refunds, deployment, production secret management, retained backups and operational monitoring are outside scope. Manual screen-reader and additional browser-engine checks remain outstanding. SQL migration ownership and a small amount of raw financial SQL are intentional tradeoffs for preservation and auditability.
+This remains a local prototype with a publicly known fixed code and mocked funds. Real email ownership verification, processor integration, POS/booking, merchant bank settlement, refunds, production secret management, retained backups and operational monitoring are outside scope. Manual screen-reader and additional browser-engine checks remain outstanding. SQL migration ownership and a small amount of raw financial SQL are intentional tradeoffs for preservation and auditability.
 
 OpenAI Codex assisted design, implementation, documentation and tests; dependencies are locked. The work evolved through additional requests beyond the original assessment. Total active human work was not instrumented; use the candidate's actual time log for submission/invoicing, and do not claim a four-hour total. Earlier roadmap estimates are prospective human effort, not measured billable time.
 

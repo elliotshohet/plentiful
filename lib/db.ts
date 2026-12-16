@@ -1,12 +1,10 @@
 import { Pool } from "pg";
-const databaseUrl =
-  process.env.DATABASE_URL ??
-  "postgresql://gather:gather@localhost:5432/gather";
-new URL(databaseUrl);
+import { databaseURL } from "./server-config";
+const databaseUrl = databaseURL();
 const state = globalThis as unknown as { pool?: Pool };
 export const pool = (state.pool ??= new Pool({
   connectionString: databaseUrl,
-  max: 10,
+  max: process.env.VERCEL === "1" ? 2 : 10,
   connectionTimeoutMillis: 3000,
   idleTimeoutMillis: 10000,
   statement_timeout: 5000,
