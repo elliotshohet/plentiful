@@ -22,6 +22,9 @@ import {
   type Purchase,
   type Bill,
 } from "@/lib/contracts";
+import { RecordBrowser } from "@/components/ui/record-browser";
+import { invalidateAccount } from "@/lib/use-account";
+import { useQueryState } from "@/lib/use-query-state";
 import { api } from "@/lib/api-client";
 
 import { money, field } from "@/lib/format";
@@ -40,7 +43,12 @@ export function AccountPanel({
   page?: boolean;
   onBill?: (bill: Bill) => void;
 }) {
-  const [tab, setTab] = useState("Orders");
+  const [tab, setTab] = useQueryState("section", "Orders", [
+    "Orders",
+    "Profile",
+    "Settings",
+    "Wallet",
+  ]);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -73,11 +81,24 @@ export function AccountPanel({
     Pick<MockAccount, "id" | "name" | "email" | "avatar">[]
   >([]);
   const [saving, setSaving] = useState(false);
+  const [settingDraft, setSettingDraft] = useState(account?.preferences ?? {});
+  useEffect(() => {
+    setSettingDraft(account?.preferences ?? {});
+  }, [account?.id, account?.preferences]);
   useEffect(() => {
     api<typeof choices>("/api/accounts")
       .then(setChoices)
       .catch((e) => setError(e.message));
   }, []);
+  useEffect(() => {
+    if (account) return;
+    const persona = new URLSearchParams(location.search).get("persona");
+    const choice = choices.find((c) => c.id === persona);
+    if (choice) {
+      setEmail(choice.email);
+      setPassword(demoPassword);
+    }
+  }, [choices, account?.id]);
   async function update(
     patch: Partial<
       Pick<
@@ -89,11 +110,7 @@ export function AccountPanel({
     if (!account) return;
     setSaving(true);
     setNotice("");
-    onChange({
-      ...account,
-      ...patch,
-      preferences: { ...account.preferences, ...patch.preferences },
-    });
+    invalidateAccount();
     try {
       const updated = await api<MockAccount>("/api/accounts/" + account.id, {
         method: "PATCH",
@@ -105,10 +122,8 @@ export function AccountPanel({
       setNotice("Changes saved.");
     } catch (e) {
       setError((e as Error).message);
-      try {
-        if (localStorage.getItem(mockSessionKey) === account.id)
-          onChange(await api<MockAccount>("/api/accounts/" + account.id));
-      } catch {}
+      setSettingDraft(account.preferences);
+      setNotice("Changes were not saved. Check your connection and retry.");
     } finally {
       setSaving(false);
     }
@@ -247,6 +262,7 @@ export function AccountPanel({
               <label className="grid gap-1">
                 Display name
                 <Input
+                  aria-describedby={error ? "account-error" : undefined}
                   name="name"
                   defaultValue={account.name}
                   required
@@ -257,6 +273,7 @@ export function AccountPanel({
               <label className="grid gap-1">
                 Email
                 <Input
+                  aria-describedby={error ? "account-error" : undefined}
                   name="email"
                   type="email"
                   defaultValue={account.email}
@@ -326,10 +343,29 @@ export function AccountPanel({
               </p>
               <p className="text-sm">
                 Opening credit {money(account.openingCredit)} · Earned{" "}
-                {money(account.purchases.reduce((s, p) => s + p.earned, 0))} ·
-                Used{" "}
-                {money(account.purchases.reduce((s, p) => s + p.rewards, 0))}
+                {money(account.summary.earned)} · Used{" "}
+                {money(account.summary.redeemed)}
               </p>
+              <details>
+                <summary>Reward credit history</summary>
+                <RecordBrowser<{
+                  id: string;
+                  kind: string;
+                  amount: number;
+                  date: string;
+                }>
+                  kind="ledger"
+                  title="Credit history"
+                  customer={account.id}
+                  render={(l) => (
+                    <p key={l.id} className="border-b border-edge py-3">
+                      {l.kind} · {money(l.amount)}
+                      <br />
+                      <small>{new Date(l.date).toLocaleString()}</small>
+                    </p>
+                  )}
+                />
+              </details>
             </div>
           ) : tab === "Settings" ? (
             <section className="grid gap-4">
@@ -341,14 +377,16 @@ export function AccountPanel({
                 <Input
                   type="checkbox"
                   disabled={saving}
-                  checked={account.preferences?.autoCredit ?? false}
-                  onChange={(e) =>
-                    update({
-                      preferences: {
-                        autoCredit: e.target.checked,
-                      },
-                    })
-                  }
+                  checked={settingDraft.autoCredit ?? false}
+                  onChange={(e) => {
+                    setSettingDraft({
+                      ...settingDraft,
+                      autoCredit: e.target.checked,
+                    });
+                    void update({
+                      preferences: { autoCredit: e.target.checked },
+                    });
+                  }}
                 />
                 Apply available reward credit by default at checkout
               </label>
@@ -356,14 +394,16 @@ export function AccountPanel({
                 <Input
                   type="checkbox"
                   disabled={saving}
-                  checked={account.preferences?.localUpdates ?? false}
-                  onChange={(e) =>
-                    update({
-                      preferences: {
-                        localUpdates: e.target.checked,
-                      },
-                    })
-                  }
+                  checked={settingDraft.localUpdates ?? false}
+                  onChange={(e) => {
+                    setSettingDraft({
+                      ...settingDraft,
+                      localUpdates: e.target.checked,
+                    });
+                    void update({
+                      preferences: { localUpdates: e.target.checked },
+                    });
+                  }}
                 />
                 Local shop updates (demo preference)
               </label>
@@ -374,61 +414,86 @@ export function AccountPanel({
             </section>
           ) : (
             <div className="grid gap-3">
-              {onBill && account.pendingBills.length > 0 && (
-                <section className="grid gap-2 rounded-lg bg-tint p-3">
-                  <h2 className="text-lg font-semibold">Unpaid bills</h2>
-                  {account.pendingBills.map((b) => (
-                    <Button
-                      key={b.id}
-                      className="offer-option"
-                      onClick={() => onBill(b)}
-                    >
-                      <span>
-                        {b.merchant} · {b.item}
-                        <br />
-                        <small>Review bill</small>
-                      </span>
-                      <span>{money(b.total)}</span>
-                    </Button>
-                  ))}
-                </section>
+              {onBill && (
+                <details>
+                  <summary>Existing bills and draft quotes</summary>
+                  <RecordBrowser<Bill>
+                    kind="bills"
+                    title="Bills"
+                    customer={account.id}
+                    render={(b) => (
+                      <div
+                        key={b.id}
+                        className="offer-option flex flex-wrap justify-between gap-2"
+                      >
+                        <span>
+                          {b.merchant} · {b.item}
+                          <br />
+                          <small>
+                            {b.status} · {money(b.total)}
+                          </small>
+                        </span>
+                        {["draft", "pending"].includes(b.status) && (
+                          <Button
+                            className="border border-edge"
+                            onClick={() => onBill(b)}
+                          >
+                            Review bill
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  />
+                </details>
               )}
               <h2 className="text-xl font-semibold">Past orders</h2>
-              {account.purchases.map((p) => (
-                <Button
-                  key={p.id}
-                  className="offer-option flex-wrap"
-                  onClick={() => onReceipt(p)}
-                >
-                  <span>
-                    <strong>{p.merchant}</strong>
-                    <br />
-                    {p.quantity} × {p.item}
-                    <br />
-                    <small>
-                      {new Date(p.date).toLocaleDateString()} · Paid{" "}
-                      {money(p.total)}
-                    </small>
-                  </span>
-                  <span>
-                    +{money(p.earned)}
-                    <br />
-                    <small>View receipt</small>
-                  </span>
-                </Button>
-              ))}
+              <RecordBrowser<Purchase>
+                kind="payments"
+                title="Orders"
+                customer={account.id}
+                render={(p) => (
+                  <Button
+                    key={p.id}
+                    className="offer-option flex-wrap"
+                    onClick={() => onReceipt(p)}
+                  >
+                    <span>
+                      <strong>{p.merchant}</strong>
+                      <br />
+                      {p.quantity} × {p.item}
+                      <br />
+                      <small>
+                        {new Date(p.date).toLocaleDateString()} · Paid{" "}
+                        {money(p.total)}
+                      </small>
+                    </span>
+                    <span>
+                      +{money(p.earned)}
+                      <br />
+                      <small>View receipt</small>
+                    </span>
+                  </Button>
+                )}
+              />
               <details>
-                <summary>Payment attempts ({account.attempts.length})</summary>
-                {account.attempts.map((a) => (
-                  <p key={a.id} className="border-b border-edge py-2 text-sm">
-                    {a.merchant} · {money(a.total)} · {a.outcome} ·{" "}
-                    {new Date(a.date).toLocaleString()}
-                  </p>
-                ))}
+                <summary>Payment attempts</summary>
+                <RecordBrowser<MockAccount["attempts"][number]>
+                  kind="attempts"
+                  title="Attempts"
+                  customer={account.id}
+                  render={(a) => (
+                    <p key={a.id} className="border-b border-edge py-3">
+                      {a.merchant} · {money(a.total)} · {a.outcome}
+                      <br />
+                      <small>{a.id}</small>
+                    </p>
+                  )}
+                />
               </details>
             </div>
           )}
           <Button
+            disabled={saving}
             className="mt-5 w-full border border-edge"
             onClick={() => onChange(null)}
           >
@@ -438,7 +503,7 @@ export function AccountPanel({
         </>
       )}
       {error && (
-        <p role="alert" className="mt-3 text-danger">
+        <p id="account-error" role="alert" className="mt-3 text-danger">
           {error}
         </p>
       )}

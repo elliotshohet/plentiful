@@ -5,6 +5,7 @@ export const demoCards = [
   { id: "weekend", label: "Weekend demo card", last4: "1881" },
 ];
 export type Purchase = {
+  currency?: "USD";
   id: string;
   billId: string;
   merchantId: string;
@@ -25,6 +26,7 @@ export type MockAccount = {
   avatar: string;
   balance: number;
   openingCredit: number;
+  summary: { earned: number; redeemed: number; orders: number };
   cards: typeof demoCards;
   defaultCard: string;
   preferences: { autoCredit?: boolean; localUpdates?: boolean };
@@ -52,3 +54,56 @@ export type Bill = {
 export function accountBalance(account: MockAccount) {
   return account.balance;
 }
+
+export type AdminData = {
+  totals: {
+    payments: number;
+    customers: number;
+    gross: number;
+    card: number;
+    redeemed: number;
+    earned: number;
+    outstandingCredit: number;
+    pendingBills: number;
+    declinedAttempts: number;
+  };
+  customers: {
+    id: string;
+    name: string;
+    email: string;
+    avatar: string;
+    balance: number;
+    orders: number;
+    spent: number;
+  }[];
+  merchants: {
+    id: string;
+    name: string;
+    category: string;
+    orders: number;
+    gross: number;
+    pending: number;
+  }[];
+  payments: (Purchase & { customer: string; customerId: string })[];
+  attempts: {
+    id: string;
+    billId: string;
+    customer: string;
+    merchant: string;
+    date: string;
+    total: number;
+    outcome: string;
+  }[];
+  ledger: {
+    id: string;
+    customer: string;
+    paymentId: string | null;
+    kind: string;
+    amount: number;
+    date: string;
+  }[];
+  issues: {
+    invalidPayments: { id: string; bill_id: string }[];
+    negativeBalances: { customer_id: string; balance: string }[];
+  };
+};

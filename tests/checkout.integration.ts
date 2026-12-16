@@ -9,6 +9,7 @@ import {
   getAccount,
   patchAccount,
   merchantData,
+  adminData,
   transaction,
 } from "../lib/commerce";
 import { POST } from "../app/api/checkout/route";
@@ -122,7 +123,7 @@ test("decline is persisted once, leaves funds unchanged, and can retry with a ne
   assert.equal(
     (await pool.query("SELECT status FROM bills WHERE id=$1", [b.id])).rows[0]
       .status,
-    "pending",
+    "draft",
   );
   const paid = await checkout({
     ...request,
@@ -196,7 +197,7 @@ test("rollback after payment insert leaves no partial financial state", async ()
   assert.equal(
     (await pool.query("SELECT status FROM bills WHERE id=$1", [b.id])).rows[0]
       .status,
-    "pending",
+    "draft",
   );
   await checkout(request);
   state = await getAccount(id);
@@ -350,4 +351,226 @@ test("all persisted payments reconcile and balances remain nonnegative", async (
   assert.deepEqual(data.reconciliation, []);
   assert.deepEqual(data.negativeBalances, []);
   assert(data.bills.some((b) => b.status === "paid"));
+});
+
+test("admin reporting reconciles totals, avoids ledger join duplication, and never changes accounts", async () => {
+  const before = await getAccount("alex");
+  const data = await adminData();
+  assert.equal(data.totals.gross, data.totals.card + data.totals.redeemed);
+  assert.equal(
+    data.totals.payments,
+    data.customers.reduce((sum, c) => sum + c.orders, 0),
+  );
+  assert.equal(
+    data.totals.gross,
+    data.merchants.reduce((sum, m) => sum + m.gross, 0),
+  );
+  assert.equal(
+    data.totals.outstandingCredit,
+    data.customers.reduce((sum, c) => sum + c.balance, 0),
+  );
+  assert.equal(
+    data.totals.pendingBills,
+    data.merchants.reduce((sum, m) => sum + m.pending, 0),
+  );
+  assert.equal(
+    data.totals.declinedAttempts,
+    data.attempts.filter((a) => a.outcome === "declined").length,
+  );
+  assert.deepEqual(data.issues, { invalidPayments: [], negativeBalances: [] });
+  const alex = data.customers.find((c) => c.id === "alex")!;
+  assert.equal(alex.balance, before.balance);
+  assert.equal(alex.orders, before.purchases.length);
+  assert.deepEqual(await getAccount("alex"), before);
+});
+
+test("draft cancellation preserves audit history and collectible counts", async () => {
+  const id = await customer(),
+    b = await bill(id);
+  const { cancelDraft } = await import("../lib/commerce");
+  assert.equal(b.status, "draft");
+  await cancelDraft(id, b.id);
+  await cancelDraft(id, b.id);
+  await assert.rejects(checkout(input(id, b.id)), { code: "BILL_CLOSED" });
+  assert.equal(
+    (await pool.query("SELECT status FROM bills WHERE id=$1", [b.id])).rows[0]
+      .status,
+    "cancelled",
+  );
+  assert.equal((await getAccount(id)).balance, 4200);
+});
+test("merchant renames leave historical receipt snapshots unchanged", async () => {
+  const id = await customer(),
+    b = await bill(id),
+    request = input(id, b.id);
+  const before = await checkout(request);
+  const original = (
+    await pool.query("SELECT name FROM merchants WHERE id='merchant-17'")
+  ).rows[0].name;
+  try {
+    await pool.query(
+      "UPDATE merchants SET name='Renamed Coffee' WHERE id='merchant-17'",
+    );
+    const after = await getAccount(id);
+    assert.equal(after.purchases[0].merchant, before.data.receipt!.merchant);
+  } finally {
+    await pool.query("UPDATE merchants SET name=$1 WHERE id='merchant-17'", [
+      original,
+    ]);
+  }
+});
+test("paid bills without payments are detected and cannot commit", async () => {
+  const id = await customer();
+  await assert.rejects(
+    transaction(async (c) => {
+      const ref = randomUUID();
+      await c.query(
+        "INSERT INTO bills(id,customer_id,merchant_id,total,status) VALUES ($1,$2,'merchant-17',100,'paid')",
+        [ref, id],
+      );
+      const issues = (
+        await c.query("SELECT kind FROM accounting_issues WHERE bill_id=$1", [
+          ref,
+        ])
+      ).rows;
+      assert.deepEqual(issues, [{ kind: "paid_bill_without_payment" }]);
+    }),
+  );
+});
+test("server filters find old records beyond 500 and cursors preserve microsecond ordering", async () => {
+  const id = await customer(),
+    prefix = randomUUID();
+  await transaction(async (c) => {
+    await c.query(
+      "INSERT INTO bills(id,customer_id,merchant_id,total,status,created_at) SELECT $1||lpad(n::text,6,'0'),$2,'merchant-17',1,'paid',NOW()+n*INTERVAL '1 microsecond' FROM generate_series(1,501)n",
+      [prefix, id],
+    );
+    await c.query(
+      "INSERT INTO payments(id,bill_id,total,card,rewards,earned,created_at) SELECT $1||lpad(n::text,6,'0'),$1||lpad(n::text,6,'0'),1,1,0,0,NOW()+n*INTERVAL '1 microsecond' FROM generate_series(1,501)n",
+      [prefix],
+    );
+  });
+  const { report } = await import("../lib/reporting");
+  let cursor = "",
+    ids: string[] = [];
+  do {
+    const page = await report({
+      kind: "payments",
+      customer: id,
+      limit: 37,
+      cursor,
+    });
+    ids.push(...page.rows.map((p) => String(p.id)));
+    cursor = page.nextCursor ?? "";
+    assert.equal(page.total, 501);
+    assert.equal(page.filteredTotal, 501);
+  } while (cursor);
+  assert.equal(new Set(ids).size, 501);
+  const oldest = await report({
+    kind: "payments",
+    customer: id,
+    q: prefix + "000001",
+    limit: 100,
+  });
+  assert(oldest.rows.some((p) => p.id === prefix + "000001"));
+  const account = await getAccount(id);
+  assert.equal(account.summary.orders, 501);
+  assert.equal(account.purchases.length, 25);
+  await assert.rejects(report({ kind: "payments", cursor: "invalid" }), {
+    code: "INVALID_CURSOR",
+  });
+  await assert.rejects(report({ kind: "payments", limit: 1000 }), {
+    code: "INVALID_FILTER",
+  });
+});
+test("payload size is bounded and responses carry correlation references", async () => {
+  const response = await POST(
+    new Request("http://localhost/api/checkout", {
+      method: "POST",
+      body: "x".repeat(256 * 1024 + 1),
+    }),
+  );
+  assert.equal(response.status, 413);
+  assert(response.headers.get("x-request-id"));
+});
+test("runtime checkout works without schema alteration privileges", async () => {
+  const role = "plentiful_runtime_" + Date.now(),
+    password = randomUUID();
+  const url = new URL(process.env.DATABASE_URL!);
+  url.username = role;
+  url.password = password;
+  await pool.query(
+    'CREATE ROLE "' + role + "\" LOGIN PASSWORD '" + password + "'",
+  );
+  try {
+    await pool.query('GRANT USAGE ON SCHEMA public TO "' + role + '"');
+    await pool.query(
+      'GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA public TO "' +
+        role +
+        '"',
+    );
+    await pool.query(
+      'GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO "' + role + '"',
+    );
+    const result = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "scripts/runtime-smoke.ts"],
+      { env: { ...process.env, DATABASE_URL: url.href }, encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+  } finally {
+    await pool.query('DROP OWNED BY "' + role + '"');
+    await pool.query('DROP ROLE "' + role + '"');
+  }
+});
+
+test("additive upgrade preserves populated legacy bills, receipts, and balances", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { default: pg } = await import("pg");
+  const database = "plentiful_upgrade_" + randomUUID().replaceAll("-", "");
+  const url = new URL(process.env.DATABASE_URL!);
+  url.pathname = "/" + database;
+  await pool.query(`CREATE DATABASE "${database}"`);
+  const old = new pg.Client({ connectionString: url.href });
+  await old.connect();
+  try {
+    await old.query(await readFile("migrations/000_base.sql", "utf8"));
+    await old.query(await readFile("migrations/001_marketplace.sql", "utf8"));
+    await old.query(
+      "CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT PRIMARY KEY);INSERT INTO schema_migrations VALUES ('001_marketplace')",
+    );
+    await old.query("BEGIN");
+    await old.query(
+      "INSERT INTO customers(id,name,email) VALUES ('legacy','Legacy','legacy@example.test');INSERT INTO merchants VALUES ('legacy-store','Original Store','Coffee');INSERT INTO bills(id,customer_id,merchant_id,total,status) VALUES ('legacy-bill','legacy','legacy-store',1000,'paid');INSERT INTO payments(id,bill_id,total,card,rewards,earned) VALUES ('legacy-payment','legacy-bill',1000,1000,0,300);INSERT INTO reward_ledger(customer_id,payment_id,amount,kind) VALUES ('legacy','legacy-payment',300,'earned')",
+    );
+    await old.query("COMMIT");
+    const result = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "scripts/migrate.ts"],
+      { env: { ...process.env, DATABASE_URL: url.href }, encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      (await old.query("SELECT merchant_name FROM bills")).rows[0]
+        .merchant_name,
+      "Original Store",
+    );
+    assert.equal(
+      (await old.query("SELECT SUM(amount)::int AS balance FROM reward_ledger"))
+        .rows[0].balance,
+      300,
+    );
+    assert.equal(
+      (await old.query("SELECT COUNT(*)::int AS n FROM accounting_issues"))
+        .rows[0].n,
+      0,
+    );
+    assert.equal(
+      (await old.query("SELECT total FROM payments")).rows[0].total,
+      1000,
+    );
+  } finally {
+    await old.end();
+    await pool.query(`DROP DATABASE "${database}" WITH (FORCE)`);
+  }
 });

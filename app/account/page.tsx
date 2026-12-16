@@ -1,9 +1,8 @@
 "use client";
 
+import { SiteHeader } from "@/components/ui/site-header";
 import { useEffect, useState } from "react";
-import Link from "next/link";
-import { ArrowLeft, ShieldCheck } from "lucide-react";
-import { Wordmark } from "@/components/ui/wordmark";
+import { ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AccountPanel } from "@/components/marketplace/account-panel";
 import { Receipt, PurchaseFlow } from "@/components/marketplace/purchase-flow";
@@ -13,25 +12,43 @@ import {
   type Bill,
   type Purchase,
 } from "@/lib/contracts";
-import { useAccount } from "@/lib/use-account";
+import { loadIntent } from "@/lib/checkout-intent";
+import { useAccount, markAccountStale } from "@/lib/use-account";
+import { api } from "@/lib/api-client";
+import { useQueryState } from "@/lib/use-query-state";
+import type { MockAccount } from "@/lib/contracts";
 
 export default function AccountPage() {
   const { account, ready, error, changeAccount, refresh } = useAccount();
+  const [persona] = useQueryState("persona", "", [
+    "alex",
+    "jordan",
+    "newcomer",
+  ]);
+  useEffect(() => {
+    if (!persona) return;
+    let active = true;
+    void api<MockAccount>("/api/accounts/" + persona)
+      .then((next) => {
+        if (active) changeAccount(next);
+      })
+      .catch((error) => {
+        if (active)
+          markAccountStale("Could not select demo account: " + error.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [persona]);
   const [receipt, setReceipt] = useState<Purchase | null>(null);
   const [activeBill, setActiveBill] = useState<Bill | null>(null);
   useEffect(() => {
     if (!account) return;
     try {
-      const pending = JSON.parse(
-        sessionStorage.getItem("plentiful-pending") ?? "null",
-      );
-      if (pending?.customerId === account.id && pending?.existingBill) {
-        const bill = account.pendingBills.find(
-          (b) => b.id === pending.existingBill.id,
-        );
-        const paid = account.purchases.find(
-          (p) => p.billId === pending.existingBill.id,
-        );
+      const pending = loadIntent();
+      if (pending?.customerId === account.id && pending?.billId) {
+        const bill = account.pendingBills.find((b) => b.id === pending.billId);
+        const paid = account.purchases.find((p) => p.billId === pending.billId);
         if (paid) {
           setReceipt(paid);
           sessionStorage.removeItem("plentiful-pending");
@@ -42,18 +59,8 @@ export default function AccountPage() {
 
   return (
     <div className="min-h-screen bg-canvas">
-      <header className="market-header">
-        <Link href="/" aria-label="Plentiful home">
-          <Wordmark className="w-[145px]" />
-        </Link>
-        <Button asChild className="border border-edge">
-          <Link href="/">
-            <ArrowLeft size={17} />
-            Back to shopping
-          </Link>
-        </Button>
-      </header>
-      <main className="mx-auto max-w-5xl py-8">
+      <SiteHeader />
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-5xl py-8">
         {account && (
           <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-tint p-5">
             <div className="flex items-center gap-3">
@@ -76,13 +83,14 @@ export default function AccountPage() {
             </div>
           </div>
         )}
+        {error && (
+          <p role="alert" className="my-4 text-danger">
+            {error}
+            <Button onClick={() => void refresh()}>Retry account load</Button>
+          </p>
+        )}
         {!ready ? (
           <p role="status">Loading your account…</p>
-        ) : error ? (
-          <p role="alert">
-            {error}
-            <Button onClick={() => void refresh()}>Retry</Button>
-          </p>
         ) : (
           <AccountPanel
             key={account?.id ?? "guest"}

@@ -11,10 +11,23 @@ const database = "plentiful_test_" + process.pid;
 try {
   await admin.query(`CREATE DATABASE "${database}"`);
   url.pathname = "/" + database;
+  const setup = spawn(
+    process.execPath,
+    ["--import", "tsx", "scripts/seed.ts"],
+    {
+      env: { ...process.env, DATABASE_URL: url.href, LOG_LEVEL: "silent" },
+      stdio: "inherit",
+    },
+  );
+  const setupCode = await new Promise((resolve) => setup.once("exit", resolve));
+  if (setupCode !== 0) throw new Error("Test database setup failed");
   const child = spawn(
     process.execPath,
     ["--import", "tsx", "--test", "tests/checkout.integration.ts"],
-    { env: { ...process.env, DATABASE_URL: url.href }, stdio: "inherit" },
+    {
+      env: { ...process.env, DATABASE_URL: url.href, LOG_LEVEL: "silent" },
+      stdio: "inherit",
+    },
   );
   process.exitCode = await new Promise((resolve) =>
     child.once("exit", (code) => resolve(code ?? 1)),

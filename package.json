@@ -12,9 +12,14 @@
     "test:ui": "node scripts/verify-ui.mjs",
     "db:reconcile": "tsx scripts/reconcile.ts",
     "format": "prettier --write app components lib scripts tests",
-    "format:check": "prettier --check app components lib scripts tests"
+    "format:check": "prettier --check app components lib scripts tests",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "typecheck": "tsc --noEmit",
+    "test:performance": "node scripts/benchmark.mjs",
+    "db:restore-check": "node scripts/restore-check.mjs"
   },
   "dependencies": {
+    "@fontsource/outfit": "^5.3.1",
     "@tailwindcss/postcss": "^4.3.5",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -25,9 +30,11 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "tailwind-merge": "^3.7.3",
-    "tailwindcss": "^4.3.5"
+    "tailwindcss": "^4.3.5",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.0",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.15.0",

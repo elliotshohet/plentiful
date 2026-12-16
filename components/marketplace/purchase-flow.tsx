@@ -13,6 +13,12 @@ import {
   type Purchase,
   type Bill,
 } from "@/lib/contracts";
+import {
+  loadIntent,
+  receiptSchema,
+  type Submission,
+} from "@/lib/checkout-intent";
+import { invalidateAccount, markAccountStale } from "@/lib/use-account";
 import { api, ApiError } from "@/lib/api-client";
 import { field, money } from "@/lib/format";
 
@@ -56,7 +62,8 @@ export function Receipt({
       <p className="mt-2 text-sm text-muted">
         {new Date(p.date).toLocaleString()}
       </p>
-      <p className="mt-2 break-all font-mono text-xs">Reference {p.id}</p>
+      <p className="mt-2 break-all font-mono text-xs">Bill {p.billId}</p>
+      <p className="mt-2 break-all font-mono text-xs">Payment {p.id}</p>
       <Button className="market-primary mt-5 w-full" onClick={onClose}>
         Continue shopping
       </Button>
@@ -80,26 +87,26 @@ export function PurchaseFlow({
   existingBill?: Bill;
 }) {
   const [restored] = useState(() => {
-    try {
-      const saved = JSON.parse(
-        sessionStorage.getItem("plentiful-pending") ?? "null",
-      );
-      return saved?.customerId === account.id &&
-        saved?.merchantId === merchant.id &&
-        (!existingBill || saved.billId === existingBill.id)
-        ? saved
-        : null;
-    } catch {
-      return null;
-    }
+    const value = loadIntent();
+    return value?.customerId === account.id &&
+      value.merchantId === merchant.id &&
+      (!existingBill || value.billId === existingBill.id)
+      ? value
+      : null;
   });
-  const [index, setIndex] = useState<number>(
-    existingBill ? 0 : (restored?.index ?? 0),
+  type Phase =
+    "bill" | "preparing" | "review" | "submitting" | "uncertain" | "declined";
+  const [phase, setPhase] = useState<Phase>(
+    restored?.submission ? "uncertain" : restored?.billId ? "review" : "bill",
   );
-  const [quantity, setQuantity] = useState<number>(
+  const step = phase === "bill" || phase === "preparing" ? "bill" : "review";
+  const busy = phase === "preparing" || phase === "submitting",
+    uncertain = phase === "uncertain";
+  const [index, setIndex] = useState(existingBill ? 0 : (restored?.index ?? 0));
+  const [quantity, setQuantity] = useState(
     restored?.quantity ?? existingBill?.quantity ?? 1,
   );
-  const [credit, setCredit] = useState<string>(
+  const [credit, setCredit] = useState(
     restored?.credit ??
       (account.preferences?.autoCredit
         ? (
@@ -110,30 +117,52 @@ export function PurchaseFlow({
           ).toFixed(2)
         : "0.00"),
   );
-  const [cardId, setCardId] = useState<string>(
-    restored?.cardId ?? account.defaultCard,
+  const [cardId, setCardId] = useState(restored?.cardId ?? account.defaultCard);
+  const [outcome, setOutcome] = useState<
+    "approved" | "declined" | "delayed" | "lost-response"
+  >(
+    restored?.outcome ??
+      (["approved", "declined", "delayed", "lost-response"].includes(
+        new URLSearchParams(location.search).get("scenario") ?? "",
+      )
+        ? (new URLSearchParams(location.search).get("scenario") as "approved")
+        : "approved"),
   );
-  const [outcome, setOutcome] = useState<string>(
-    restored?.outcome ?? "approved",
+  const [billId, setBillId] = useState(
+    restored?.billId ?? existingBill?.id ?? "",
   );
-  const [step, setStep] = useState<"bill" | "review">(
-    restored?.billId ? "review" : "bill",
-  );
-  const [billId, setBillId] = useState<string>(restored?.billId ?? "");
-  const [busy, setBusy] = useState(false);
-  const [uncertain, setUncertain] = useState(Boolean(restored?.requestKey));
   const [error, setError] = useState(
-    restored?.requestKey
-      ? "A previous payment may have completed. Retry to recover its receipt."
+    restored?.submission
+      ? "A payment may have completed. Recover its original receipt."
       : "",
   );
-  const requestId = useRef<string>(restored?.requestKey ?? "");
-  const draftKey = useRef<string>(restored?.draftKey ?? crypto.randomUUID());
+  const lossDelivered = useRef(restored?.lossDelivered ?? false);
+  const submission = useRef<Submission | null>(restored?.submission ?? null);
+  const draftKey = useRef(restored?.draftKey ?? crypto.randomUUID());
   const inFlight = useRef(false);
+  const item = merchant.items[index] ?? merchant.items[0];
+  const total =
+    submission.current && restored
+      ? restored.total
+      : (existingBill?.total ?? item.cents * quantity);
+  const balance = accountBalance(account);
+  const rewardCents = Math.round(Number(credit) * 100);
+  const valid =
+    /^\d+(\.\d{1,2})?$/.test(credit) &&
+    Number.isSafeInteger(rewardCents) &&
+    rewardCents >= 0 &&
+    rewardCents <= Math.min(balance, total);
+  // Recovery always displays and replays the submitted funding, independently of today's balance.
+  const amounts = calculatePayment(
+    total,
+    submission.current?.rewards ?? (valid ? rewardCents : 0),
+    submission.current ? total : balance,
+  );
   function remember(extra: Record<string, unknown> = {}) {
     sessionStorage.setItem(
       "plentiful-pending",
       JSON.stringify({
+        version: 1,
         customerId: account.id,
         merchantId: merchant.id,
         index,
@@ -143,29 +172,20 @@ export function PurchaseFlow({
         outcome,
         billId,
         draftKey: draftKey.current,
-        requestKey: requestId.current,
-        existingBill,
+        total,
+        submission: submission.current,
+        lossDelivered: lossDelivered.current,
         ...extra,
       }),
     );
   }
-  const item = merchant.items[index];
-  const total = existingBill?.total ?? item.cents * quantity;
-  const balance = accountBalance(account);
-  const rewardCents = Math.round(Number(credit) * 100);
-  const valid =
-    /^\d+(\.\d{1,2})?$/.test(credit) &&
-    Number.isSafeInteger(rewardCents) &&
-    rewardCents >= 0 &&
-    rewardCents <= Math.min(balance, total);
-  const amounts = calculatePayment(total, valid ? rewardCents : 0, balance);
   async function review() {
     if (inFlight.current || !valid) return;
     inFlight.current = true;
-    setBusy(true);
+    setPhase("preparing");
     setError("");
     try {
-      remember({ billId: "", requestKey: "" });
+      remember({ billId: "", submission: null });
       const bill =
         existingBill ??
         (await api<{ id: string; total: number }>("/api/bills", {
@@ -180,61 +200,103 @@ export function PurchaseFlow({
         }));
       if (bill.total !== total)
         throw new Error(
-          "The bill price changed. Refresh the shop before continuing.",
+          "The price changed. Refresh the shop before continuing.",
         );
       setBillId(bill.id);
-      requestId.current = "";
-      remember({ billId: bill.id, requestKey: "" });
-      setStep("review");
+      submission.current = null;
+      remember({ billId: bill.id, submission: null });
+      setPhase("review");
     } catch (e) {
       setError((e as Error).message);
+      setPhase("bill");
     } finally {
       inFlight.current = false;
-      setBusy(false);
     }
   }
   async function pay() {
-    if (inFlight.current || !valid) return;
+    if (inFlight.current || (!submission.current && !valid)) return;
     inFlight.current = true;
-    setBusy(true);
+    invalidateAccount();
+    setPhase("submitting");
     setError("");
     try {
-      if (!requestId.current) requestId.current = crypto.randomUUID();
+      submission.current ??= {
+        customerId: account.id,
+        billId,
+        requestKey: crypto.randomUUID(),
+        cardId: cardId as "everyday" | "weekend",
+        rewards: rewardCents,
+        simulateFailure: outcome === "declined",
+        scenario: outcome,
+      };
       remember();
       const result = await api<{ receipt: Purchase }>("/api/checkout", {
         method: "POST",
-        body: JSON.stringify({
-          customerId: account.id,
-          billId,
-          requestKey: requestId.current,
-          cardId,
-          rewards: rewardCents,
-          simulateFailure: outcome === "declined",
-        }),
+        body: JSON.stringify(submission.current),
       });
-      const updated = await api<MockAccount>("/api/accounts/" + account.id);
+      if (
+        submission.current.scenario === "lost-response" &&
+        !lossDelivered.current
+      ) {
+        lossDelivered.current = true;
+        remember();
+        throw new ApiError(
+          0,
+          "TRANSPORT",
+          "Demo: the payment completed but its response was lost. Recover its receipt.",
+        );
+      }
+      const parsed = receiptSchema.safeParse(result.receipt);
+      if (!parsed.success)
+        throw new ApiError(
+          200,
+          "PROTOCOL",
+          "Payment response was incomplete. Recover the original receipt.",
+        );
       sessionStorage.removeItem("plentiful-pending");
-      onAccount(updated);
-      onComplete(result.receipt);
+      // Receipt success is independent of a subsequent account refresh.
+      onComplete(parsed.data);
+      void api<MockAccount>("/api/accounts/" + account.id)
+        .then(onAccount)
+        .catch(() =>
+          markAccountStale(
+            "Payment confirmed. Your balance could not be refreshed. Retry account load.",
+          ),
+        );
     } catch (e) {
-      if (e instanceof ApiError && e.status < 500) {
-        setUncertain(false);
-        requestId.current = "";
-        remember({ requestKey: "" });
-        if (e.code === "BALANCE_CHANGED") {
-          try {
-            const updated = await api<MockAccount>(
-              "/api/accounts/" + account.id,
-            );
-            onAccount(updated);
-          } catch {}
-          setStep("bill");
-        }
-      } else setUncertain(true);
+      if (e instanceof ApiError && e.definitive) {
+        submission.current = null;
+        remember({ submission: null });
+        setPhase(e.code === "DECLINED" ? "declined" : "bill");
+        if (e.code === "BALANCE_CHANGED")
+          void api<MockAccount>("/api/accounts/" + account.id)
+            .then(onAccount)
+            .catch(() => {});
+      } else setPhase("uncertain");
       setError((e as Error).message);
     } finally {
       inFlight.current = false;
-      setBusy(false);
+    }
+  }
+  async function editBill(cancel = false) {
+    if (inFlight.current || uncertain) return;
+    setPhase("preparing");
+    setError("");
+    try {
+      if (billId && (!existingBill || existingBill.status === "draft"))
+        await api("/api/bills/" + billId, {
+          method: "DELETE",
+          body: JSON.stringify({ customerId: account.id }),
+        });
+      sessionStorage.removeItem("plentiful-pending");
+      setBillId("");
+      submission.current = null;
+      draftKey.current = crypto.randomUUID();
+      if (cancel) onClose();
+      else setPhase("bill");
+    } catch (e) {
+      setError((e as Error).message);
+      setPhase("review");
     }
   }
   return (
@@ -251,7 +313,15 @@ export function PurchaseFlow({
         className="billing-step mb-3 flex items-center gap-2 text-sm text-accent"
       >
         <ReceiptText size={17} />
-        {step === "bill" ? "1. Build your bill" : "2. Confirm payment"}
+        <span role="status">
+          {busy
+            ? "Processing demo request…"
+            : uncertain
+              ? "Recovering original payment"
+              : step === "bill"
+                ? "1. Build your bill"
+                : "2. Confirm payment"}
+        </span>
       </p>
       {error && (
         <p role="alert" className="mb-3 text-danger">
@@ -381,19 +451,28 @@ export function PurchaseFlow({
                   ))}
                 </NativeSelect>
               </label>
-              <label className="grid gap-1">
-                Test payment result
-                <NativeSelect
-                  aria-label="Test payment result"
-                  className={field}
-                  value={outcome}
-                  disabled={busy || uncertain}
-                  onChange={(e) => setOutcome(e.target.value)}
-                >
-                  <option value="approved">Approve payment</option>
-                  <option value="declined">Decline payment</option>
-                </NativeSelect>
-              </label>
+              <details>
+                <summary>Demo payment controls</summary>
+                <label className="grid gap-1">
+                  Test payment result
+                  <NativeSelect
+                    aria-label="Test payment result"
+                    className={field}
+                    value={outcome}
+                    disabled={busy || uncertain}
+                    onChange={(e) =>
+                      setOutcome(e.target.value as typeof outcome)
+                    }
+                  >
+                    <option value="approved">Approve payment</option>
+                    <option value="declined">Decline payment</option>
+                    <option value="delayed">Delay approval</option>
+                    <option value="lost-response">
+                      Approve then lose response
+                    </option>
+                  </NativeSelect>
+                </label>
+              </details>
             </div>
           ) : (
             <p className="mb-4 text-sm">
@@ -410,6 +489,8 @@ export function PurchaseFlow({
                 <LoaderCircle className="spin" size={18} />
                 Processing demo payment…
               </>
+            ) : uncertain ? (
+              "Recover payment receipt"
             ) : amounts.card ? (
               "Pay " + money(amounts.card) + " by demo card"
             ) : (
@@ -419,14 +500,19 @@ export function PurchaseFlow({
           <Button
             className="mt-2 w-full"
             disabled={busy || uncertain}
-            onClick={() => {
-              draftKey.current = crypto.randomUUID();
-              setStep("bill");
-              setError("");
-            }}
+            onClick={() => void editBill()}
           >
             Edit bill
           </Button>
+          {!uncertain && (!existingBill || existingBill.status === "draft") && (
+            <Button
+              className="mt-2 w-full border border-edge"
+              disabled={busy}
+              onClick={() => void editBill(true)}
+            >
+              Cancel quote
+            </Button>
+          )}
         </>
       )}
       <p className="mt-3 text-center text-xs text-muted">

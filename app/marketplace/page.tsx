@@ -1,5 +1,6 @@
 "use client";
 
+import { SiteHeader } from "@/components/ui/site-header";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
@@ -25,6 +26,7 @@ import { mockMerchants } from "@/lib/mock-catalog";
 import { AccountPanel } from "@/components/marketplace/account-panel";
 import { PurchaseFlow, Receipt } from "@/components/marketplace/purchase-flow";
 import { accountBalance, mockSessionKey, type Purchase } from "@/lib/contracts";
+import { loadIntent } from "@/lib/checkout-intent";
 import { useAccount } from "@/lib/use-account";
 
 const dollars = (value: number) =>
@@ -64,9 +66,7 @@ export default function Marketplace() {
   useEffect(() => {
     if (!account) return;
     try {
-      const pending = JSON.parse(
-        sessionStorage.getItem("plentiful-pending") ?? "null",
-      );
+      const pending = loadIntent();
       if (pending?.customerId === account.id)
         setSelected(
           mockMerchants.find((m) => m.id === pending.merchantId) ?? null,
@@ -87,15 +87,7 @@ export default function Marketplace() {
   }
   return (
     <div className="new-market">
-      <header className="market-header">
-        <a href="/" aria-label="Plentiful home">
-          <Wordmark className="w-[145px] sm:w-[170px]" />
-        </a>
-        <nav className="market-nav">
-          <a href="#places">Explore</a>
-          <a href="#how-it-works">How it works</a>
-          <a href="/merchant">Merchant view</a>
-        </nav>
+      <SiteHeader>
         <div className="flex items-center gap-2">
           <Button
             className="wallet-button"
@@ -110,8 +102,8 @@ export default function Marketplace() {
             </span>
           </Button>
         </div>
-      </header>
-      <main className="market-main">
+      </SiteHeader>
+      <main id="main-content" tabIndex={-1} className="market-main">
         {accountError && (
           <p role="alert" className="my-4 text-danger">
             {accountError}
@@ -322,7 +314,12 @@ export default function Marketplace() {
         <footer className="market-footer">
           <Wordmark className="w-[125px]" />
           <p>More local. More to love.</p>
-          <span>Prototype · Fictional merchants and reviews</span>
+          <span>
+            Prototype · Fictional merchants and reviews ·{" "}
+            <a href="/admin" className="underline underline-offset-4">
+              Admin dashboard
+            </a>
+          </span>
         </footer>
       </main>
       {accountOpen && (

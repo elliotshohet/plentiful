@@ -1,126 +1,120 @@
 # Plentiful
 
-A local-shopping prototype with 20 fictional merchants, catalog offers, mock accounts, bills, reward credit, receipts, wallet controls, and merchant confirmation. All financial records now live in PostgreSQL and all payments are simulated.
+A light-only local-shopping marketplace with 20 fictional storefronts, mock accounts, saved-card checkout, reward credit, receipts, wallet/profile controls, merchant confirmation, and a read-only admin dashboard. Two original merchants and their historical records remain in the database. No real funds, card details, authentication, messages, or bank settlement are involved.
 
-## Run locally
+## Set up locally (including instructions for another agent)
 
-Requirements are Node.js 22.9+, npm, and PostgreSQL. Docker Compose provides a local database.
+Use Node.js 22.9+ (CI uses 24), npm, and PostgreSQL 17. Docker Compose supplies the local database.
 
 ```sh
 npm ci
-cp .env.example .env.local
+cp .env.example .env.local # only if it does not already exist
+# Preserve existing volumes and .env.local settings.
 docker compose up -d
+npm run db:migrate
 npm run db:seed
 npm run dev
 ```
 
-Open http://localhost:3000. For a local production run, use `npm run build` followed by `npm start`.
+Open [localhost:3000](http://localhost:3000). For a production-mode local demo, run `npm run build` then `npm start`.
 
-The default DATABASE_URL is `postgresql://gather:gather@localhost:5432/gather`. Next.js loads .env.local. Seed, reconciliation, and test scripts use the default connection or an exported DATABASE_URL.
+The fallback DATABASE_URL is `postgresql://gather:gather@localhost:5432/gather`. Next.js reads .env.local; CLI scripts use an exported DATABASE_URL or this fallback. For a custom database, export the same URL before migration, seeding, reconciliation, and tests. Never reset volumes to resolve a migration error.
 
-| Page | Purpose |
+Migrations run explicitly under an advisory lock and record SHA-256 checksums in schema_migrations. `db:seed` also runs migrations for convenience, then adds missing fixtures without overwriting balances or profiles. Request handlers check readiness but do not execute DDL or seed data. A runtime database role can have SELECT/INSERT/UPDATE privileges without CREATE/ALTER; setup and test roles need their additional privileges. Read [AGENTS.md](AGENTS.md) before changing financial code.
+
+| Route | Purpose |
 | --- | --- |
-| / | Storefront, offer selection, and customer checkout |
-| /account | Orders, pending bills, receipts, wallet, profile, and settings |
-| /merchant | All merchants' bills and payment confirmation from the same records |
-| /checkout | Redirect to the shared marketplace checkout |
-| /marketplace | Alternate storefront URL |
+| / and /marketplace | Discover merchants, select offers, review and pay a bill |
+| /account | URL-backed Orders, Wallet, Profile, Settings, and receipts |
+| /merchant | Scoped merchant bills, payment splits, confirmation time |
+| /admin | Read-only operations overview, payments, customers, merchants, audit |
+| /demo | Workspaces and deterministic failure/success scenarios |
+| /checkout | Redirect to the shared storefront checkout |
+| /api/health | Database/schema readiness and correlated response |
 
-## Mock accounts
+## Demo identities
 
-Select an offer or click the header balance to sign in. Account buttons fill the sample credentials.
+All use password `plentiful-demo`. Account buttons fill sample credentials; these are publicly selectable identities, not authentication.
 
-| Name | Email | Password | Fresh database reward credit |
-| --- | --- | --- | --- |
-| Alex Morgan | alex@example.test | plentiful-demo | $42.00 |
-| Jordan Lee | jordan@example.test | plentiful-demo | $36.00 |
+| Name | Email | Fresh database credit |
+| --- | --- | --- |
+| Alex Morgan | alex@example.test | $42.00, earned from two historical visits |
+| Jordan Lee | jordan@example.test | $36.00 opening credit |
+| Taylor Chen | taylor@example.test | $0.00 and empty history |
 
-Alex's initial credit comes from two preserved historical merchant visits. Jordan has an immutable opening-credit entry. Both accounts have two fictional saved cards. Existing database balances and profile changes are preserved across restarts, so your local balances may differ.
+Existing balances can differ. Each identity has fictional saved cards. Profile changes persist, including the email used for demo sign-in. Avatar presets, default card, automatic credit preference, and an illustrative updates preference are supported. No messages are sent. API account IDs provide ownership consistency, not access control; run with fictional data locally.
 
-Profile settings change the display name, email, and preset avatar. Updated emails become the demo sign-in emails. Wallet settings select a default card. The auto-credit preference applies available credit when beginning checkout. The local-shop-updates preference is illustrative and sends no messages.
+## Walk through checkout
 
-These are publicly selectable demo identities. Account IDs are explicitly supplied to APIs for ownership consistency checks, with no authentication or authorization service. Run locally with fictional data.
+1. Sign in as Alex, search Daybreak Coffee, choose the $18 tasting flight, quantity 2.
+2. Apply $10 credit and review: $36 total, $26 card charge, $7.80 earned credit. With a fresh Alex account, the resulting balance is $39.80.
+3. Expand **Demo payment controls**, select decline, and pay. One durable declined attempt is stored; credit stays unchanged. Select approval and retry with a new request reference.
+4. The receipt shows merchant, bill/payment references, immutable item snapshot, funding split, and earned credit. The header wallet refreshes independently. Open Orders to view it again.
+5. Find the same bill in Merchant view. Use max on another affordable bill for a zero-card payment that earns zero credit.
+6. Open Demo tools for delayed approval, lost success response, offline preview, empty account, or synthetic audit-attention examples. Lost response commits once, then offers **Recover payment receipt**; reload and recover the exact original receipt.
 
-## Payment demonstration
+Prices include taxes, with no extra fees; quantity is 1–5. Quotes are server-priced drafts with a one-day expiration. Edit bill cancels the prior quote; cancellation preserves its audit record. Legacy pending bills remain payable. Closing a modal retains unfinished intent; cancelled/expired drafts cannot be charged. Fully credit-funded bills ignore card-decline simulation because no card processor is needed.
 
-From a fresh database:
+## Accounting and recovery decisions
 
-1. Sign in as Alex and select Daybreak Coffee.
-2. Choose the $18 tasting flight and quantity 2. Apply $10 in credit.
-3. Review the $36 bill. The card funds $26, which earns $7.80.
-4. Select **Decline payment** and submit. Credit and bill status remain unchanged. One declined attempt is stored.
-5. Select **Approve payment** and retry. The receipt shows bill and payment references, quantity, funding split, and earned credit.
-6. Alex's balance is $39.80. Open Orders to reopen the receipt.
-7. Open /merchant and select Daybreak Coffee. The same bill and payment appear with $26 card funding and $10 credit.
-8. Try a lower-priced offer with **Use max**. Fully credit-funded payments have no card charge and earn zero.
-9. Reload during an uncertain payment response. The saved review is restored. Retry recovers the original receipt without another payment.
+- `lib/commerce.ts` is the single financial service. Integer cents and `lib/rewards.ts` compute `floor(card cents × 30 / 100)`; credit-funded amounts earn nothing. Catalog price, quantity, account, card selection, and available credit are validated server-side.
+- Customer/bill row locks serialize competing redemptions. Unique payments and immutable signed ledger events prevent duplicate funding. Deferred checks reject incomplete payments, paid bills without payments, and negative balances at commit.
+- Customer-scoped idempotency references bind to bill, credit, saved card, and simulated outcome. Exact replay returns its saved receipt; changed payloads conflict. A paid bill returns its original receipt.
+- Checkout separates review, submitting, decline, uncertain result, and confirmed receipt. On uncertain transport, timeout, malformed response, or reload, the original payload/reference remain frozen. Recovery bypasses validation against a newly reduced wallet balance. Confirmed declines allow a new reference.
+- Receipt confirmation and wallet refresh are independent: a refresh failure cannot turn a confirmed payment into a failed payment. Shared account requests use cancellation/generations so old responses cannot overwrite mutations or switched accounts; visible stale data has retry controls.
+- Profile/settings patch allowed columns only and show failed/unsaved changes. They never replace financial records.
+- Historical merchant names, USD currency, totals, line items, and receipt responses are snapshots. Renaming a merchant does not rewrite old receipts.
+- localStorage contains only the demo account selection; sessionStorage contains a versioned, validated recoverable checkout intent. Financial records and reward balances live in PostgreSQL.
 
-Pending bills, including original Sunday Table and Form Studio bills, can be paid from Orders using the same checkout component. Existing bill amounts and line items are fixed snapshots.
+## Records, operations, and preservation
 
-Prices include applicable taxes and there are no extra fees. Quantity is 1–5. No card numbers, bank details, real processor, or real funds are used.
+`GET /api/reports` provides bounded server filtering/search, dates, customer/merchant scopes, exact filtered totals, and keyset pagination for payments, bills, customers, merchants, attempts, and ledger events. Ordering includes microsecond timestamps plus IDs. Account payloads contain only the latest 25 summaries plus all-time totals; record browsers can reach older history. Admin overview is global and its recent activity is limited to five; individual report requests use their own consistent repeatable-read snapshots and display freshness. Reports are not a continuously synchronized cross-page snapshot. The legacy `/api/merchants` URL redirects to the bounded bills report; active merchant UI uses scoped reports.
 
-## Accounting and retry design
+Reconciliation includes mismatched funding/ledger events, paid bills missing payments, and negative balances. Monetary SQL sums are parsed exactly and must fit safe integer cents; an oversized aggregate returns a service error instead of losing precision. Pool connection/statement/lock timeouts bound work. Requests have 256KB body limits, X-Request-ID, no-store responses, and JSON diagnostic logs; payment logs correlate bill and payment references. Client requests time out after 12 seconds and retain uncertain payment references.
 
-- One server service in lib/commerce.ts creates bills from server catalog prices and handles every payment. Client totals are previews. The server saves the quoted line item and quantity.
-- Integer cents are used throughout. Earned credit equals floor(card-funded cents × 30 / 100). The shared TypeScript calculation uses integer arithmetic, including at safe-integer boundaries.
-- Customers, bills, payments, payment attempts, and reward ledger events share one PostgreSQL dataset. Account reads use a repeatable-read transaction so balance and history come from the same snapshot.
-- Checkout locks the customer and bill, validates available credit, records the payment and signed ledger events, updates bill status, and records a successful attempt within one transaction.
-- A customer-scoped payment reference binds to a fingerprint of bill, credit, saved card, and mock outcome. Exact retries return the stored response. Changed details with the same reference return 409. A paid bill always returns its original receipt.
-- Declines are durable attempt records with HTTP 402. Retrying a decline uses a new reference. A transport or infrastructure failure retains the original reference.
-- The browser stores only the selected demo account ID in local storage and an unfinished checkout intent in session storage. Financial state is never calculated from browser purchase records. Closing a dialog or reloading the same tab retains a submitted intent until recovery.
-- Profile/settings updates lock the customer and patch allowed columns only. They cannot replace payments or ledger history.
-- Payment, attempt, paid-bill, and reward ledger records are immutable. Uniqueness constraints prevent duplicate bill payments and earned/redeemed ledger entries.
-- Funding constraints and deferred reconciliation triggers reject incomplete or inconsistent financial writes at commit. A deferred balance check rejects negative credit.
-- Validation uses HTTP 400, ownership/missing-record checks use 404, conflicts use 409, declines use 402, and unexpected infrastructure errors use retryable 503 responses. Full errors stay in server logs.
+Earlier browser account archives remain under their original key. The sign-in import action validates accounting, transactionally creates separate `(imported)` accounts and unique demo emails, and preserves original JSON in browser_imports. Identical reimports replay; changed archives are rejected. Never combine their credit with an existing identity or remove original archives.
 
-## Data preservation and migrations
-
-Schema changes are additive and versioned in migrations/001_marketplace.sql, recorded in schema_migrations. Startup applies this migration under a PostgreSQL advisory lock. Seeding is idempotent. Existing bill/payment references, reward events, and balances are retained.
-
-Earlier browser-only accounts remain untouched under their original local-storage key. The sign-in screen detects them and offers **Import earlier demo accounts**. Importing validates the historical funding/reward arithmetic and creates separate accounts marked **(imported)**, preserving original amounts, supported preferences, saved-card selection, and historical records without adding them to the existing database accounts. Imported accounts receive unique demo emails; their original archive is retained in browser_imports and local storage. Select an imported account to fill its new email.
-
-Imports are transactional and idempotent per source account. A second import with different data is rejected for manual review. Supported historical merchants and item names must match the mock catalog. The archive's original JSON retains older profile and attempt details, while reconciled purchases and opening credit become canonical records.
-
-## Tests and reconciliation
+## Verification
 
 ```sh
 npm test
 npm run test:integration
 npm run build
+npm run typecheck
 npx playwright install chromium
 npm run test:ui
 npm run db:reconcile
+npm run test:performance
+npm run db:restore-check
 npm run format:check
 ```
 
-- Unit tests cover mixed funding, credit-only payments, rounding, invalid amounts, and safe-integer precision.
-- Integration tests create an isolated PostgreSQL database and remove it afterwards. They test server pricing, draft conflicts, exact receipt replay, declined attempts, duplicate and concurrent submissions, competing redemptions, profile updates during checkout, injected failure after payment insertion, bill ownership, malformed HTTP input, error categories, reconciliation constraints, historical imports, and restart-safe migrations.
-- Browser tests start a production server on port 3137 with another isolated database. They test narrow/wide layouts, reduced motion, declines/retries, a genuinely committed payment with a deliberately dropped response, reload recovery, zero-card funding, shared merchant confirmation, receipts, profile edits, wallet/settings persistence, account switching, and older unpaid bills.
-- Integration/browser test roles require CREATEDB permission. Set CHROMIUM_EXECUTABLE to an existing Chromium binary if necessary.
-- npm run db:reconcile is read-only and checks the configured database for mismatched payments and negative balances. It exits unsuccessfully when discrepancies exist.
-- The failure-injection hook exists only as an internal service function argument used by tests. HTTP requests cannot enable it.
+Integration/browser/performance scripts create and drop their own databases: their PostgreSQL role needs CREATEDB. Do not bypass these wrappers against application data. Browser checks start a production server on port 3137. If using an existing browser, set `CHROMIUM_EXECUTABLE=/path/to/chrome`. `db:restore-check` uses Docker's postgres:17-alpine native dump/restore tools (Linux host networking), exports a consistent read-only source snapshot, restores to a separate database, compares counts/balances/reconciliation, and removes only its temporary database/files. This rehearsal is not a retained backup policy.
 
-## Code map and decisions
+- Unit coverage: reward splits, floor rounding, invalid amounts, safe-integer boundaries.
+- PostgreSQL integration coverage: catalog pricing, idempotency fingerprints, concurrent duplicates and competing redemptions, declines, rollback, ownership, profile isolation, immutable accounting, browser imports, cancelled drafts, receipt snapshots, orphan paid bills, >500-record filtering/cursor precision, HTTP limits, restart preservation, populated legacy migration, and runtime checkout without DDL privileges.
+- Independent browser specs: card-only/mixed/full-credit response-loss recovery, malformed success, wallet-refresh failure after confirmation, decline/retry and draft edits, merchant confirmation, account switching with delayed responses, failed/successful profile saves, URL navigation/search/reload, keyboard skip/navigation, axe scans, and responsive pages at 320/768/1440 CSS pixels. A 320px viewport models layout reflow at 400% of a 1280px viewport; an additional 200% text-size check is included. It is not a manual browser zoom or screen-reader certification.
+- CI config runs install, formatting, accounting, isolated integration tests, build/types, and Chromium browser tests; failed browser tests retain traces/screenshots. Remote CI execution is not claimed until pushed and run.
 
-- lib/commerce.ts owns transactional checkout, account reads, profile patches, and merchant data.
-- lib/db.ts owns the connection pool and additive bootstrap. migrations/ holds schema changes.
-- lib/contracts.ts contains shared client/server types. lib/http.ts validates requests and maps errors.
-- lib/import-accounts.ts handles one-time historical browser archives.
-- lib/use-account.ts and lib/api-client.ts load authoritative server state and preserve demo session selection.
-- components/marketplace/ separates account controls from bill review, payment, and receipt.
-- app/globals.css contains one light-theme foundation, storefront styles, and reduced-motion-aware transitions. The retired checkout stylesheet and duplicate checkout UI were removed.
-- Next.js, React, TypeScript, PostgreSQL with parameterized SQL, Tailwind v4, Radix dialogs, local shadcn-style controls, and Lucide remain the stack. SQL makes transaction boundaries explicit without an ORM.
+See [the readiness plan](docs/production-readiness-plan.md) for findings and implementation/verification status. Manual screen-reader testing, additional browser engines, deployment load testing, and real security/authentication remain outside the completed local checks.
 
-## Limits and tradeoffs
+## Structure, assumptions, and tradeoffs
 
-This is a local assessment prototype. Booking, POS integration, merchant bank settlement, real authentication, refunds, deployment, and real payment processing are outside scope. Multiple application instances can share PostgreSQL, but demo users can deliberately select any mock account.
+Next.js/React/TypeScript and parameterized PostgreSQL SQL keep transactions explicit without an ORM. Tailwind v4, shared shadcn-style controls, Radix Dialog focus handling, and Lucide form the interface. Outfit is bundled locally through @fontsource/outfit, so runtime rendering needs no Google Fonts request. The official Plentiful wordmark and teal/mint light-only palette are retained. Motion respects reduced-motion preferences.
 
-Unfinished review recovery uses the same browser tab's session storage; after clearing it, completed purchases remain in Orders and unpaid bills remain payable there. A new purchase intentionally creates a new bill. The merchant selector exposes all demo merchants.
+- `lib/db.ts`: bounded runtime pool and schema readiness; `lib/setup.ts` + `migrations/`: explicit additive setup.
+- `lib/commerce.ts`, `lib/rewards.ts`: canonical accounting; `lib/reporting.ts`: validated bounded report queries.
+- `lib/api-client.ts`, `lib/checkout-intent.ts`, `lib/use-account.ts`: timeout/protocol handling, recoverable intent, shared authoritative state.
+- `lib/http.ts`, `lib/observability.ts`: input bounds, error categories, correlated logs.
+- `components/marketplace/`: account and checkout; `components/ui/`: shared navigation, dialog, record browser, controls.
+- `tests/browser/`, `tests/checkout.integration.ts`, `tests/rewards.test.ts`: independent browser/database/unit layers.
 
-The migration fails on pre-existing corrupt financial data instead of silently rewriting it. Reconciliation is global across demo records. A future production system would have real authorization, independently operated migrations, and a real processor with its own idempotency contract.
+This remains a mock assessment prototype. Public workspace/account selection is intentional. Booking, POS, merchant bank settlement, refunds, real sign-in/payment processing, deployment, production secrets, distributed rate limiting, and persistent observability infrastructure are excluded. Substring reference search still scans matching indexed datasets; local measurements are not a production capacity guarantee. A real processor would require webhooks, reconciliation, and its own idempotency contract.
 
-## Tools and time
+## Tools, verification evidence, and time
 
-OpenAI Codex assisted with design, implementation, testing, and documentation. Dependencies are pinned in package-lock.json. Plentiful's logo came from https://plentifultechnologies.com/, Outfit from Google Fonts, and interface icons from Lucide.
+OpenAI Codex assisted with design, implementation, tests, and documentation. Dependencies are locked in package-lock.json. The wordmark came from [Plentiful Technologies](https://plentifultechnologies.com/); Outfit is distributed by Fontsource with its package license; icons are Lucide. No BrowserOS skill is required.
 
-The prototype has evolved through multiple requested revisions. Total active human time was not instrumented. Reconcile actual assessment work against the candidate's own time log and the four-hour assessment limit before submitting or invoicing.
+The prototype evolved across multiple requested revisions beyond the original assessment. Total active human work was not instrumented; do not claim a four-hour total or infer billable time from generated changes. Use the candidate's actual time log before submission/invoicing. The earlier readiness plan estimates describe prospective human effort, not measured time spent.
+
+Local verification on December 16, 2026: clean lockfile install, 5 unit tests, 23 integration tests, 13 Chromium browser tests, production build, typecheck, and formatting passed. Detailed evidence is in the readiness plan. The 10,000-payment synthetic benchmark measured maximum query times of 6ms customer history, 3ms merchant bills, 54ms reference search, and 31ms admin overview across five runs on this machine. Backup/restore matched 5 existing payments, 5 bills, 11 ledger events, and 2,814 cents combined credit with zero accounting issues. All original payment snapshots and each existing customer's balance matched the pre-migration snapshot.

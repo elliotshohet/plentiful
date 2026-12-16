@@ -1,4 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;550;600;650;700&display=swap");
 @import "tailwindcss";
 @theme inline {
   --color-canvas: var(--cream);
@@ -821,4 +820,81 @@ summary {
   .offer-option:hover {
     background: var(--tint);
   }
+}
+
+.site-header {
+  max-width: 1440px;
+  margin: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 18px 5%;
+  border-bottom: 1px solid var(--line);
+}
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 100;
+  background: var(--surface);
+  border: 2px solid var(--green);
+  padding: 12px;
+  transform: translateY(-150%);
+}
+.skip-link:focus {
+  transform: translateY(0);
+}
+.market-results,
+.store-category,
+.store-location,
+.store-offer,
+.store-earn,
+.store-info > p,
+.hero-proof,
+.market-benefits p,
+.market-footer {
+  font-size: 0.875rem;
+}
+.store-art-name {
+  font-size: 0.75rem;
+}
+.store-category small {
+  font-size: inherit;
+}
+.category-pill {
+  min-height: 44px;
+  font-size: 0.875rem;
+}
+.market-search input {
+  font-size: 1rem;
+}
+@media (max-width: 440px) {
+  .store-grid {
+    grid-template-columns: 1fr;
+  }
+  .store-art {
+    height: 160px;
+  }
+  .store-info {
+    padding: 16px;
+  }
+  .store-info h3 {
+    font-size: 1.125rem;
+  }
+  .market-results,
+  .store-category,
+  .hero-proof {
+    font-size: 0.875rem;
+  }
+}
+.art-fitness {
+  color: #44522d;
+}
+.art-experiences {
+  color: #634b35;
+}
+.art-food {
+  color: #705328;
 }

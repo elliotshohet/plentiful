@@ -1,46 +1,121 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { api } from "./api-client";
 import { mockSessionKey, type MockAccount } from "./contracts";
-export function useAccount() {
-  const [account, setAccount] = useState<MockAccount | null>(null);
-  const [ready, setReady] = useState(false);
-  const [error, setError] = useState("");
-  const refresh = useCallback(async () => {
+type State = {
+  account: MockAccount | null;
+  ready: boolean;
+  error: string;
+  updatedAt: string;
+};
+const initial: State = {
+  account: null,
+  ready: false,
+  error: "",
+  updatedAt: "",
+};
+let state = initial,
+  generation = 0,
+  controller: AbortController | undefined,
+  inflight: Promise<void> | null = null;
+const listeners = new Set<() => void>();
+function emit(next: State) {
+  state = next;
+  listeners.forEach((listener) => listener());
+}
+function invalidate() {
+  generation++;
+  controller?.abort();
+  inflight = null;
+}
+function refresh() {
+  if (inflight) return inflight;
+  const version = generation;
+  controller = new AbortController();
+  inflight = (async () => {
     try {
       const id = localStorage.getItem(mockSessionKey);
       if (!id) {
-        setAccount(null);
-        setError("");
+        emit({ ...initial, ready: true });
         return;
       }
-      const next = await api<MockAccount>(
+      const account = await api<MockAccount>(
         "/api/accounts/" + encodeURIComponent(id),
+        { signal: controller!.signal },
       );
-      if (localStorage.getItem(mockSessionKey) === id) setAccount(next);
-      setError("");
+      if (generation === version && localStorage.getItem(mockSessionKey) === id)
+        emit({
+          account,
+          ready: true,
+          error: "",
+          updatedAt: new Date().toISOString(),
+        });
     } catch (e) {
-      setError((e as Error).message);
+      if (generation === version)
+        emit({ ...state, ready: true, error: (e as Error).message });
     } finally {
-      setReady(true);
+      if (generation === version) inflight = null;
     }
-  }, []);
+  })();
+  return inflight;
+}
+export function markAccountStale(message: string) {
+  emit({ ...state, error: message });
+}
+export function invalidateAccount() {
+  invalidate();
+}
+export function useAccount() {
+  const snapshot = useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    () => state,
+    () => initial,
+  );
   useEffect(() => {
     void refresh();
-    const timer = setInterval(() => void refresh(), 10000);
-    window.addEventListener("storage", refresh);
-    window.addEventListener("focus", refresh);
+    const onFocus = () => {
+      if (!document.hidden) void refresh();
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === mockSessionKey) {
+        invalidate();
+        emit({ ...initial, ready: false });
+        void refresh();
+      }
+    };
+    const timer = setInterval(onFocus, 30000);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    window.addEventListener("storage", onStorage);
     return () => {
       clearInterval(timer);
-      window.removeEventListener("storage", refresh);
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+      window.removeEventListener("storage", onStorage);
     };
-  }, [refresh]);
-  function changeAccount(next: MockAccount | null) {
-    if (next) localStorage.setItem(mockSessionKey, next.id);
-    else localStorage.removeItem(mockSessionKey);
-    setAccount(next);
-    setError("");
+  }, []);
+  function changeAccount(account: MockAccount | null) {
+    invalidate();
+    try {
+      if (account) localStorage.setItem(mockSessionKey, account.id);
+      else localStorage.removeItem(mockSessionKey);
+      emit({
+        account,
+        ready: true,
+        error: "",
+        updatedAt: new Date().toISOString(),
+      });
+    } catch {
+      emit({
+        ...state,
+        error: "Browser storage is unavailable. Enable storage and retry.",
+      });
+    }
   }
-  return { account, ready, error, refresh, changeAccount };
+  return { ...snapshot, refresh, changeAccount };
 }

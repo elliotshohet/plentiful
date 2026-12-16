@@ -4,6 +4,9 @@ import { init, pool } from "./db";
 import { AppError, object, text } from "./http";
 import { demoCards, type MockAccount, type Purchase } from "./contracts";
 import { mockMerchants } from "./mock-catalog";
+import { mockDecision, type DemoScenario } from "./mock-processor";
+import { safeCents } from "./server-money";
+import { log } from "./observability";
 import { calculatePayment } from "./rewards";
 
 export async function transaction<T>(
@@ -36,7 +39,7 @@ export async function requireCustomer(c: PoolClient, id: string, lock = false) {
   return rows[0];
 }
 export async function balance(c: PoolClient, id: string): Promise<number> {
-  return Number(
+  return safeCents(
     (
       await c.query(
         "SELECT COALESCE(SUM(amount),0) AS balance FROM reward_ledger WHERE customer_id=$1",
@@ -45,35 +48,36 @@ export async function balance(c: PoolClient, id: string): Promise<number> {
     ).rows[0].balance,
   );
 }
-const receiptSelect = `SELECT p.id,b.id AS "billId",m.id AS "merchantId",m.name AS merchant,
- p.created_at AS date,b.item_name AS item,b.quantity,b.total,p.card,p.rewards,p.earned,p.card_label AS "cardLabel"
+const receiptSelect = `SELECT p.id,b.id AS "billId",m.id AS "merchantId",b.merchant_name AS merchant,
+ p.created_at AS date,b.item_name AS item,b.quantity,b.total,p.card,p.rewards,p.earned,p.card_label AS "cardLabel",b.currency
  FROM payments p JOIN bills b ON b.id=p.bill_id JOIN merchants m ON m.id=b.merchant_id`;
 export async function getAccount(id: string): Promise<MockAccount> {
   return transaction(async (c) => {
     const a = await requireCustomer(c, id);
     const purchases = (
       await c.query(
-        receiptSelect + " WHERE b.customer_id=$1 ORDER BY p.created_at DESC",
+        receiptSelect +
+          " WHERE b.customer_id=$1 ORDER BY p.created_at DESC,p.id DESC LIMIT 25",
         [id],
       )
     ).rows;
     const attempts = (
       await c.query(
-        `SELECT a.id,a.bill_id AS "billId",m.name AS merchant,a.created_at AS date,b.total,a.outcome
+        `SELECT a.id,a.bill_id AS "billId",b.merchant_name AS merchant,a.created_at AS date,b.total,a.outcome
      FROM payment_attempts a JOIN bills b ON b.id=a.bill_id JOIN merchants m ON m.id=b.merchant_id
-     WHERE a.customer_id=$1 ORDER BY a.created_at DESC`,
+     WHERE a.customer_id=$1 ORDER BY a.created_at DESC,a.id DESC LIMIT 25`,
         [id],
       )
     ).rows;
     const pendingBills = (
       await c.query(
-        `SELECT b.id,b.customer_id AS "customerId",b.merchant_id AS "merchantId",m.name AS merchant,
+        `SELECT b.id,b.customer_id AS "customerId",b.merchant_id AS "merchantId",b.merchant_name AS merchant,
       b.item_name AS item,b.quantity,b.total,b.status FROM bills b JOIN merchants m ON m.id=b.merchant_id
-      WHERE b.customer_id=$1 AND b.status='pending' ORDER BY b.created_at DESC`,
+      WHERE b.customer_id=$1 AND b.status IN ('pending','draft') ORDER BY b.created_at DESC,b.id DESC LIMIT 25`,
         [id],
       )
     ).rows;
-    const opening = Number(
+    const opening = safeCents(
       (
         await c.query(
           "SELECT COALESCE(SUM(amount),0) AS amount FROM reward_ledger WHERE customer_id=$1 AND kind='opening'",
@@ -81,6 +85,12 @@ export async function getAccount(id: string): Promise<MockAccount> {
         )
       ).rows[0].amount,
     );
+    const summary = (
+      await c.query(
+        "SELECT COALESCE(SUM(p.earned),0)::text AS earned,COALESCE(SUM(p.rewards),0)::text AS redeemed,COUNT(*)::int AS orders FROM payments p JOIN bills b ON b.id=p.bill_id WHERE b.customer_id=$1",
+        [id],
+      )
+    ).rows[0];
     return {
       id: a.id,
       name: a.name,
@@ -88,6 +98,11 @@ export async function getAccount(id: string): Promise<MockAccount> {
       avatar: a.avatar,
       balance: await balance(c, id),
       openingCredit: opening,
+      summary: {
+        earned: safeCents(summary.earned),
+        redeemed: safeCents(summary.redeemed),
+        orders: summary.orders,
+      },
       cards: demoCards,
       defaultCard: a.default_card,
       preferences: a.preferences,
@@ -191,8 +206,8 @@ export async function createBill(raw: unknown) {
       return existing;
     }
     const { rows } = await c.query(
-      `INSERT INTO bills (id,customer_id,merchant_id,total,item_name,quantity,unit_price,draft_key)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+      `INSERT INTO bills (id,customer_id,merchant_id,total,item_name,quantity,unit_price,draft_key,status,expires_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'draft',NOW()+INTERVAL '1 day') RETURNING *`,
       [
         randomUUID(),
         customerId,
@@ -229,11 +244,20 @@ export async function checkout(
     typeof data.simulateFailure !== "boolean"
   )
     throw new AppError(400, "INVALID_REQUEST", "Invalid payment details.");
+  const scenario: DemoScenario =
+    data.scenario === undefined
+      ? data.simulateFailure
+        ? "declined"
+        : "approved"
+      : (data.scenario as DemoScenario);
+  if (!["approved", "declined", "delayed", "lost-response"].includes(scenario))
+    throw new AppError(400, "INVALID_REQUEST", "Invalid demo scenario.");
   const fingerprint = JSON.stringify({
     billId,
     rewards: data.rewards,
     cardId,
     simulateFailure: data.simulateFailure,
+    scenario,
   });
   return transaction(async (c) => {
     await requireCustomer(c, customerId, true);
@@ -274,6 +298,22 @@ export async function checkout(
       if (!receipt) throw new Error("Paid bill has no payment");
       return { status: 200, data: JSON.parse(JSON.stringify({ receipt })) };
     }
+    if (["cancelled", "expired"].includes(bill.status))
+      throw new AppError(
+        409,
+        "BILL_CLOSED",
+        "This quote is no longer payable. Start a new bill.",
+      );
+    if (
+      bill.status === "draft" &&
+      new Date(bill.expires_at).getTime() < Date.now()
+    ) {
+      throw new AppError(
+        409,
+        "BILL_EXPIRED",
+        "This quote has expired. Start a new bill.",
+      );
+    }
     let amounts;
     try {
       amounts = calculatePayment(
@@ -289,7 +329,7 @@ export async function checkout(
       );
     }
     const attemptId = randomUUID();
-    if (data.simulateFailure && amounts.card > 0) {
+    if ((await mockDecision(amounts.card, scenario)) === "declined") {
       const response = {
         error:
           "Demo card declined. Your credit is unchanged. Choose Approve payment and retry.",
@@ -299,6 +339,7 @@ export async function checkout(
         "INSERT INTO payment_attempts (id,customer_id,bill_id,request_key,fingerprint,outcome,response) VALUES ($1,$2,$3,$4,$5,'declined',$6)",
         [attemptId, customerId, billId, requestKey, fingerprint, response],
       );
+      log("payment_declined", { billId, customerId, requestKey, attemptId });
       return { status: 402, data: response };
     }
     const card = demoCards.find((c) => c.id === cardId)!;
@@ -335,6 +376,7 @@ export async function checkout(
       "INSERT INTO payment_attempts (id,customer_id,bill_id,request_key,fingerprint,outcome,response) VALUES ($1,$2,$3,$4,$5,'paid',$6)",
       [attemptId, customerId, billId, requestKey, fingerprint, response],
     );
+    log("payment_completed", { billId, customerId, requestKey, paymentId });
     // JSON serialization gives initial success and replay the same date representation.
     return { status: 200, data: JSON.parse(JSON.stringify(response)) };
   });
@@ -348,7 +390,9 @@ export async function merchantData() {
       FROM bills b JOIN customers c ON c.id=b.customer_id LEFT JOIN payments p ON p.bill_id=b.id ORDER BY b.created_at DESC`)
     ).rows;
     const reconciliation = (
-      await c.query("SELECT * FROM payment_reconciliation WHERE NOT valid")
+      await c.query(
+        "SELECT reference AS id,bill_id,kind FROM accounting_issues",
+      )
     ).rows;
     const balances = (
       await c.query(
@@ -357,4 +401,117 @@ export async function merchantData() {
     ).rows;
     return { merchants, bills, reconciliation, negativeBalances: balances };
   }, true);
+}
+
+export async function adminData(
+  summaryOnly = false,
+): Promise<import("./contracts").AdminData> {
+  return transaction(async (c) => {
+    const totals = (
+      await c.query(`SELECT
+      (SELECT COUNT(*)::int FROM payments) AS payments,
+      (SELECT COUNT(*)::int FROM customers) AS customers,
+      (SELECT COALESCE(SUM(total),0)::bigint FROM payments) AS gross,
+      (SELECT COALESCE(SUM(card),0)::bigint FROM payments) AS card,
+      (SELECT COALESCE(SUM(rewards),0)::bigint FROM payments) AS redeemed,
+      (SELECT COALESCE(SUM(earned),0)::bigint FROM payments) AS earned,
+      (SELECT COALESCE(SUM(amount),0)::bigint FROM reward_ledger) AS "outstandingCredit",
+      (SELECT COUNT(*)::int FROM bills WHERE status='pending') AS "pendingBills",
+      (SELECT COUNT(*)::int FROM payment_attempts WHERE outcome='declined') AS "declinedAttempts"`)
+    ).rows[0];
+    for (const key of Object.keys(totals)) totals[key] = safeCents(totals[key]);
+    const customers = summaryOnly
+      ? []
+      : (
+          await c.query(`SELECT c.id,c.name,c.email,c.avatar,
+      COALESCE((SELECT SUM(amount) FROM reward_ledger WHERE customer_id=c.id),0)::text AS balance,
+      (SELECT COUNT(*)::int FROM payments p JOIN bills b ON b.id=p.bill_id WHERE b.customer_id=c.id) AS orders,
+      COALESCE((SELECT SUM(p.total) FROM payments p JOIN bills b ON b.id=p.bill_id WHERE b.customer_id=c.id),0)::text AS spent
+      FROM customers c ORDER BY c.name,c.id`)
+        ).rows;
+    const merchants = summaryOnly
+      ? []
+      : (
+          await c.query(`SELECT m.id,m.name,m.category,
+      COUNT(p.id)::int AS orders,COALESCE(SUM(p.total),0)::text AS gross,
+      COUNT(b.id) FILTER (WHERE b.status='pending')::int AS pending
+      FROM merchants m LEFT JOIN bills b ON b.merchant_id=m.id LEFT JOIN payments p ON p.bill_id=b.id
+      GROUP BY m.id ORDER BY m.name`)
+        ).rows;
+    for (const c of customers) {
+      c.balance = safeCents(c.balance);
+      c.spent = safeCents(c.spent);
+    }
+    for (const m of merchants) m.gross = safeCents(m.gross);
+    const payments = (
+      await c.query(`SELECT p.id,b.id AS "billId",m.id AS "merchantId",b.merchant_name AS merchant,
+      c.id AS "customerId",c.name AS customer,p.created_at AS date,b.item_name AS item,b.quantity,
+      p.total,p.card,p.rewards,p.earned,p.card_label AS "cardLabel"
+      FROM payments p JOIN bills b ON b.id=p.bill_id JOIN merchants m ON m.id=b.merchant_id
+      JOIN customers c ON c.id=b.customer_id ORDER BY p.created_at DESC,p.id LIMIT ${summaryOnly ? 5 : 500}`)
+    ).rows;
+    const attempts = summaryOnly
+      ? []
+      : (
+          await c.query(`SELECT a.id,a.bill_id AS "billId",c.name AS customer,b.merchant_name AS merchant,
+      a.created_at AS date,b.total,a.outcome FROM payment_attempts a JOIN bills b ON b.id=a.bill_id
+      JOIN customers c ON c.id=a.customer_id JOIN merchants m ON m.id=b.merchant_id
+      ORDER BY a.created_at DESC,a.id LIMIT 500`)
+        ).rows;
+    const ledger = summaryOnly
+      ? []
+      : (
+          await c.query(`SELECT l.id::text,c.name AS customer,l.payment_id AS "paymentId",l.kind,l.amount,l.created_at AS date
+      FROM reward_ledger l JOIN customers c ON c.id=l.customer_id ORDER BY l.created_at DESC,l.id DESC LIMIT 500`)
+        ).rows;
+    const invalidPayments = (
+      await c.query(
+        "SELECT reference AS id,bill_id,kind FROM accounting_issues",
+      )
+    ).rows;
+    const negativeBalances = (
+      await c.query(
+        "SELECT customer_id,SUM(amount)::text AS balance FROM reward_ledger GROUP BY customer_id HAVING SUM(amount)<0",
+      )
+    ).rows;
+    return {
+      totals,
+      customers,
+      merchants,
+      payments,
+      attempts,
+      ledger,
+      issues: { invalidPayments, negativeBalances },
+    };
+  }, true);
+}
+
+export async function cancelDraft(customerId: string, billId: string) {
+  return transaction(async (c) => {
+    await requireCustomer(c, customerId, true);
+    const bill = (
+      await c.query(
+        "SELECT * FROM bills WHERE id=$1 AND customer_id=$2 FOR UPDATE",
+        [billId, customerId],
+      )
+    ).rows[0];
+    if (!bill) throw new AppError(404, "BILL_NOT_FOUND", "Bill not found.");
+    if (bill.status === "paid")
+      throw new AppError(
+        409,
+        "ALREADY_PAID",
+        "This bill is already paid. Open its receipt in Orders.",
+      );
+    if (bill.status === "pending")
+      throw new AppError(
+        409,
+        "BILL_PAYABLE",
+        "An existing merchant bill cannot be cancelled.",
+      );
+    if (bill.status === "draft")
+      await c.query("UPDATE bills SET status='cancelled' WHERE id=$1", [
+        billId,
+      ]);
+    return { ok: true };
+  });
 }
